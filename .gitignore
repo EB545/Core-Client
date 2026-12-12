@@ -4,3 +4,4 @@ gargclient-mod/.gradle/
 gargclient-mod/run/
 .idea/
 *.iml
+garg-rust/target/

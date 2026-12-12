@@ -5,6 +5,7 @@ Two parts that work together:
 | Folder | Language | What it does |
 |---|---|---|
 | `gargclient-launcher/` | Rust | Launcher: Microsoft or offline sign-in, downloads the game, Fabric, assets and Java 25, installs mods, launches with tuned JVM flags. GUI + CLI. |
+| `garg-rust/` | Rust | **Garg Rust**: an experimental Minecraft 26.1.2 client written from scratch in Rust, using the open-source Azalea library. |
 | `gargclient-mod/` | Java (Fabric mod) | In-game PvP HUD: FPS, CPS, keystrokes, coordinates, ping, clock, armor durability, potion timers, sprint status, toggle sprint, zoom, and a drag-and-drop HUD editor. |
 
 Minecraft itself runs on Java, so in-game features have to be a Java mod. Everything outside the game is Rust.
@@ -92,3 +93,19 @@ Everyone who has the launcher then gets the update automatically:
 - **Mod:** on every PLAY, the newest `gargclient-*.jar` from the release is used. A jar path you added by hand is ignored while a release jar is available.
 
 Self-update only works for the Windows exe. On macOS and Linux, rebuild from source.
+
+## Garg Normal and Garg Rust
+
+The launcher's home screen has a switch between two editions:
+
+- **Garg Normal**: the real Minecraft (Java) with the GargClient HUD mod, Sodium and so on. Use this to actually play.
+- **Garg Rust**: a separate client written entirely in Rust (`garg-rust/`). Stage 1 joins a 26.1.2 server with your launcher account. You can chat (including /commands), see the player list, health, hunger and position, walk with WASD, jump, sneak and turn, and see the world as a live top-down map. It does not draw the 3D world yet.
+
+Garg Rust is downloaded from your GitHub release (`GargRust.exe`) the first time you press PLAY with it selected. Type the server address on the home screen.
+
+Notes:
+- Offline accounts can only join servers with `online-mode=false`.
+- Servers that require signed chat may reject Garg Rust's chat messages.
+- Anticheat plugins may kick it, since its movement doesn't match the real game exactly.
+
+To build it yourself: `cd garg-rust`, then `cargo build --release`. It needs nightly Rust, which `rust-toolchain.toml` pins and rustup installs automatically.

@@ -39,6 +39,10 @@ pub struct Config {
     pub update_repo: String,
     /// Check for and install updates when the launcher starts.
     pub auto_update: bool,
+    /// "normal" = Minecraft (Java) + GargClient mod, "rust" = the Garg Rust client.
+    pub edition: String,
+    /// Server Garg Rust connects to.
+    pub server_address: String,
 }
 
 impl Default for Config {
@@ -57,11 +61,17 @@ impl Default for Config {
             download_threads: 16,
             update_repo: String::new(),
             auto_update: true,
+            edition: "normal".into(),
+            server_address: String::new(),
         }
     }
 }
 
 impl Config {
+    pub fn is_rust(&self) -> bool {
+        self.edition == "rust"
+    }
+
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config_file();
         if !file.exists() {

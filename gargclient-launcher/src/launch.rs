@@ -345,3 +345,46 @@ mod tests {
         }
     }
 }
+
+/// Find (or download) GargRust.exe and start it, connected to the configured server.
+pub fn run_rust(paths: &Paths, cfg: &Config, acc: &Account, report: &Reporter) -> Result<()> {
+    let name = if cfg!(windows) { "GargRust.exe" } else { "GargRust" };
+    let mut exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(name)))
+        .filter(|p| p.exists());
+    if !cfg.update_repo.trim().is_empty() {
+        report(Event::Stage("Checking Garg Rust".into()));
+        let http = net::client()?;
+        match updater::latest(&http, &cfg.update_repo)
+            .and_then(|rel| updater::ensure_rust_client(&http, &rel, &paths.root.join("garg-rust")))
+        {
+            Ok(Some(p)) => exe = Some(p),
+            Ok(None) => report(Event::Log("[rust] the latest release has no GargRust.exe".into())),
+            Err(e) => report(Event::Log(format!("[rust] couldn't download Garg Rust: {e:#}"))),
+        }
+    }
+    let exe = match exe {
+        Some(e) => e,
+        None => {
+            let cached = paths.root.join("garg-rust").join(name);
+            if cached.exists() {
+                cached
+            } else {
+                bail!(
+                    "Garg Rust isn't installed. Set your GitHub repo in Settings → Updates and publish a release, \
+                     or put {name} next to GargClient.exe."
+                );
+            }
+        }
+    };
+    report(Event::Stage(format!("Starting Garg Rust as {}", acc.name)));
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--account").arg(&acc.uuid);
+    if !cfg.server_address.trim().is_empty() {
+        cmd.arg("--server").arg(cfg.server_address.trim());
+    }
+    cmd.spawn().with_context(|| format!("starting {}", exe.display()))?;
+    report(Event::Stage("Garg Rust is running".into()));
+    Ok(())
+}

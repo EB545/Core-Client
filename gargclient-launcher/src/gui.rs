@@ -454,6 +454,10 @@ impl App {
                 let mut store = AccountStore::load(&paths).unwrap_or_default();
                 store.upsert(acc.clone());
                 store.save(&paths)?;
+                if cfg.is_rust() && launch_game {
+                    launch::run_rust(&paths, &cfg, &acc, &report)?;
+                    return Ok("Garg Rust started".into());
+                }
                 let prepared = launch::prepare(&paths, &cfg, &report)?;
                 if !launch_game {
                     return Ok("Everything is installed".into());
@@ -657,14 +661,42 @@ impl App {
                 FontId::proportional(13.0),
                 ACCENT_HOT,
             );
-            p.text(Pos2::new(left, hero.top() + 62.0), Align2::LEFT_TOP, "GargClient", FontId::proportional(46.0), TEXT);
-            p.text(
-                Pos2::new(left, hero.top() + 118.0),
-                Align2::LEFT_TOP,
-                "PvP HUD · Keystrokes · CPS · Toggle sprint · Zoom",
-                FontId::proportional(15.0),
-                MUTED,
+            let (title, sub) = if self.cfg.is_rust() {
+                ("Garg Rust", "Experimental client written in Rust · chat · live world map · WASD")
+            } else {
+                ("Garg Normal", "Real Minecraft + PvP HUD · Keystrokes · CPS · Toggle sprint · Zoom")
+            };
+            p.text(Pos2::new(left, hero.top() + 62.0), Align2::LEFT_TOP, title, FontId::proportional(46.0), TEXT);
+            p.text(Pos2::new(left, hero.top() + 118.0), Align2::LEFT_TOP, sub, FontId::proportional(15.0), MUTED);
+        }
+
+        // Edition switch in the top-right corner of the hero
+        let sw = Rect::from_min_size(Pos2::new(hero.right() - 300.0, hero.top() + 30.0), Vec2::new(270.0, 38.0));
+        {
+            let p = ui.painter();
+            p.rect_filled(sw, CornerRadius::same(19), Color32::from_rgba_unmultiplied(10, 10, 16, 200));
+            p.rect_stroke(sw, CornerRadius::same(19), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+        }
+        for (i, (key, label)) in [("normal", "Garg Normal"), ("rust", "Garg Rust")].into_iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(sw.left() + 4.0 + i as f32 * 131.0, sw.top() + 4.0), Vec2::new(131.0, 30.0));
+            let resp = ui.interact(r, ui.scope_id().with(("edition", key)), Sense::click());
+            let on = self.cfg.edition == key;
+            if on {
+                gradient_rounded(ui.painter(), r, 15.0, ACCENT, ACCENT_2, ACCENT, ACCENT_2);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(15), CARD_HOVER);
+            }
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(14.0),
+                if on { Color32::WHITE } else { MUTED },
             );
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !self.busy {
+                self.cfg.edition = key.into();
+                self.dirty = true;
+            }
         }
 
         // Play button + status, placed over the bottom of the hero
@@ -688,17 +720,46 @@ impl App {
                     }
                 } else {
                     let who = self.store.selected().map(|a| a.name.clone()).unwrap_or_else(|| "no account".into());
-                    ui.label(
-                        RichText::new(format!("Fabric {} · {} · {} MB RAM", self.cfg.fabric_loader, who, self.cfg.memory_mb))
-                            .size(12.0)
-                            .color(MUTED),
-                    );
+                    let line = if self.cfg.is_rust() {
+                        let server = if self.cfg.server_address.trim().is_empty() {
+                            "no server set".to_string()
+                        } else {
+                            self.cfg.server_address.trim().to_string()
+                        };
+                        format!("{who} · {server}")
+                    } else {
+                        format!("Fabric {} · {} · {} MB RAM", self.cfg.fabric_loader, who, self.cfg.memory_mb)
+                    };
+                    ui.label(RichText::new(line).size(12.0).color(MUTED));
                 }
             });
         });
 
         ui.add_space(16.0);
 
+        if self.cfg.is_rust() {
+            card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("GARG RUST · SERVER").size(11.0).strong().color(MUTED));
+                ui.horizontal(|ui| {
+                    self.dirty |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.cfg.server_address)
+                                .hint_text("e.g. Domuzarg.exaroton.me")
+                                .desired_width(320.0),
+                        )
+                        .changed();
+                    ui.label(
+                        RichText::new("Offline accounts only work on servers with online-mode off.")
+                            .size(12.0)
+                            .color(MUTED),
+                    );
+                });
+            });
+            ui.add_space(14.0);
+        }
+
+        if !self.cfg.is_rust() {
         // Info cards
         let mods = 1 + self.cfg.modrinth_mods.len() + self.cfg.local_mods.len();
         let hud_ok = self.cfg.local_mods.iter().any(|p| p.to_string_lossy().contains("gargclient"));
@@ -734,13 +795,19 @@ impl App {
             }
         });
 
+        }
         ui.add_space(14.0);
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("IN-GAME CONTROLS").size(11.0).strong().color(MUTED));
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                for (key, what) in [("Right Shift", "HUD editor"), ("C", "Zoom (hold)"), ("V", "Toggle sprint")] {
+                let keys: &[(&str, &str)] = if self.cfg.is_rust() {
+                    &[("WASD", "Walk"), ("Space", "Jump"), ("Q / E", "Turn"), ("Enter", "Chat")]
+                } else {
+                    &[("Right Shift", "HUD editor"), ("C", "Zoom (hold)"), ("V", "Toggle sprint")]
+                };
+                for &(key, what) in keys {
                     egui::Frame::new()
                         .fill(Color32::from_rgb(40, 43, 62))
                         .stroke(Stroke::new(1.0, BORDER))
