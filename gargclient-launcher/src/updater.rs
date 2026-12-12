@@ -1,0 +1,220 @@
+//! Self-update from GitHub Releases.
+//!
+//! A release (tag `vX.Y.Z`) is expected to carry:
+//! - `GargClient.exe` + `GargClient.exe.sha256` (Windows launcher)
+//! - `gargclient-X.Y.Z.jar` + `gargclient-X.Y.Z.jar.sha256` (the HUD mod)
+//!
+//! The GitHub Actions workflow in `.github/workflows/release.yml` produces exactly these.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::paths::ensure_parent;
+
+pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Asset {
+    pub name: String,
+    pub url: String,
+    /// URL of the `.sha256` file next to it, if the release has one.
+    pub sha256_url: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Release {
+    pub version: String,
+    pub launcher: Option<Asset>,
+    pub mod_jar: Option<Asset>,
+}
+
+/// `v1.2.3` / `1.2.3` -> (1, 2, 3). Missing parts count as 0.
+pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let core = v.split(['-', '+']).next()?;
+    let mut it = core.split('.').map(|p| p.parse::<u64>());
+    let a = it.next()?.ok()?;
+    let b = it.next().unwrap_or(Ok(0)).ok()?;
+    let c = it.next().unwrap_or(Ok(0)).ok()?;
+    Some((a, b, c))
+}
+
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    match (parse_version(candidate), parse_version(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+/// Accepts `owner/repo` or a full `https://github.com/owner/repo` link.
+pub fn normalize_repo(repo: &str) -> Option<String> {
+    let r = repo
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_start_matches("www.")
+        .trim_start_matches("github.com/");
+    let parts: Vec<&str> = r.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() == 2 {
+        Some(format!("{}/{}", parts[0], parts[1]))
+    } else {
+        None
+    }
+}
+
+/// Latest published release of `repo`.
+pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
+    let repo = normalize_repo(repo).ok_or_else(|| anyhow!("update repo should look like owner/name"))?;
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let resp = http
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .with_context(|| format!("checking {url}"))?;
+    match resp.status().as_u16() {
+        200 => {}
+        404 => bail!("no published release found in github.com/{repo}"),
+        403 | 429 => bail!("GitHub rate limit reached; try again later"),
+        s => bail!("GitHub returned {s}"),
+    }
+    let r: GhRelease = resp.json()?;
+    if r.draft || r.prerelease {
+        bail!("latest release is a draft or pre-release");
+    }
+    let find = |pred: &dyn Fn(&str) -> bool| -> Option<Asset> {
+        let a = r.assets.iter().find(|a| pred(&a.name))?;
+        let sha_name = format!("{}.sha256", a.name);
+        Some(Asset {
+            name: a.name.clone(),
+            url: a.browser_download_url.clone(),
+            sha256_url: r
+                .assets
+                .iter()
+                .find(|x| x.name == sha_name)
+                .map(|x| x.browser_download_url.clone()),
+        })
+    };
+    Ok(Release {
+        version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
+        launcher: find(&|n| n.eq_ignore_ascii_case("GargClient.exe")),
+        mod_jar: find(&|n| {
+            let n = n.to_ascii_lowercase();
+            n.starts_with("gargclient") && n.ends_with(".jar") && !n.contains("sources")
+        }),
+    })
+}
+
+fn fetch_bytes(http: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
+    let resp = http.get(url).send().with_context(|| format!("GET {url}"))?;
+    if !resp.status().is_success() {
+        bail!("GET {url} returned {}", resp.status());
+    }
+    Ok(resp.bytes()?.to_vec())
+}
+
+/// Download an asset and check it against its `.sha256` file.
+pub fn download_verified(http: &reqwest::blocking::Client, asset: &Asset) -> Result<Vec<u8>> {
+    let bytes = fetch_bytes(http, &asset.url)?;
+    let Some(sha_url) = &asset.sha256_url else {
+        bail!("{} has no .sha256 file in the release; refusing to install it", asset.name);
+    };
+    let expected_text = String::from_utf8(fetch_bytes(http, sha_url)?)?;
+    let expected = expected_text
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| anyhow!("empty checksum file"))?
+        .to_ascii_lowercase();
+    let got = hex::encode(Sha256::digest(&bytes));
+    if got != expected {
+        bail!("{} failed its checksum (download corrupted?)", asset.name);
+    }
+    Ok(bytes)
+}
+
+/// Replace the running launcher with the release's exe. Call `restart()` afterwards.
+pub fn install_launcher(http: &reqwest::blocking::Client, rel: &Release) -> Result<()> {
+    if !cfg!(windows) {
+        bail!("self-update is only built for the Windows exe; rebuild from source on this OS");
+    }
+    let asset = rel
+        .launcher
+        .as_ref()
+        .ok_or_else(|| anyhow!("release {} has no GargClient.exe", rel.version))?;
+    let bytes = download_verified(http, asset)?;
+    let exe = std::env::current_exe()?;
+    let tmp = exe.with_file_name("GargClient.update.tmp");
+    std::fs::write(&tmp, &bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    let res = self_replace::self_replace(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    res.context("replacing GargClient.exe")?;
+    Ok(())
+}
+
+/// Start the (new) launcher and quit this one.
+pub fn restart() -> ! {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).spawn();
+    }
+    std::process::exit(0);
+}
+
+/// Make sure the release's mod jar is in `dir` and return its path.
+pub fn ensure_mod_jar(http: &reqwest::blocking::Client, rel: &Release, dir: &Path) -> Result<Option<PathBuf>> {
+    let Some(asset) = &rel.mod_jar else { return Ok(None) };
+    let path = dir.join(&asset.name);
+    if path.exists() {
+        return Ok(Some(path));
+    }
+    let bytes = download_verified(http, asset)?;
+    ensure_parent(&path)?;
+    std::fs::write(&path, bytes)?;
+    Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions() {
+        assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_version("1.4"), Some((1, 4, 0)));
+        assert_eq!(parse_version("2.0.0-beta.1"), Some((2, 0, 0)));
+        assert!(is_newer("v1.0.1", "1.0.0"));
+        assert!(is_newer("1.10.0", "1.9.9"));
+        assert!(!is_newer("1.0.0", "1.0.0"));
+        assert!(!is_newer("0.9.0", "1.0.0"));
+        assert!(!is_newer("garbage", "1.0.0"));
+    }
+
+    #[test]
+    fn repos() {
+        assert_eq!(normalize_repo("eymen/GargClient").as_deref(), Some("eymen/GargClient"));
+        assert_eq!(
+            normalize_repo("https://github.com/eymen/GargClient.git/").as_deref(),
+            Some("eymen/GargClient")
+        );
+        assert_eq!(normalize_repo("GargClient"), None);
+    }
+}
