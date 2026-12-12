@@ -23,6 +23,10 @@ struct GhRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
     assets: Vec<GhAsset>,
 }
 
@@ -46,6 +50,9 @@ pub struct Release {
     pub launcher: Option<Asset>,
     pub mod_jar: Option<Asset>,
     pub rust_client: Option<Asset>,
+    /// Release title and notes, for the "What's new" card.
+    pub title: String,
+    pub notes: String,
 }
 
 /// `v1.2.3` / `1.2.3` -> (1, 2, 3). Missing parts count as 0.
@@ -120,6 +127,8 @@ pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
         version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
         launcher: find(&|n| n.eq_ignore_ascii_case("GargClient.exe")),
         rust_client: find(&|n| n.eq_ignore_ascii_case("GargRust.exe")),
+        title: r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| r.tag_name.clone()),
+        notes: r.body.clone().unwrap_or_default(),
         mod_jar: find(&|n| {
             let n = n.to_ascii_lowercase();
             n.starts_with("gargclient") && n.ends_with(".jar") && !n.contains("sources")

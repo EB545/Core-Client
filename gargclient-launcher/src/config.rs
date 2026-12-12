@@ -43,6 +43,12 @@ pub struct Config {
     pub edition: String,
     /// Server Garg Rust connects to.
     pub server_address: String,
+    /// Garg Rust: "server" (join an address) or "singleplayer" (local world).
+    pub rust_mode: String,
+    /// Garg Rust singleplayer world to open.
+    pub selected_world: String,
+    /// The player accepted the Minecraft EULA (needed to run a local world).
+    pub eula_accepted: bool,
 }
 
 impl Default for Config {
@@ -63,6 +69,9 @@ impl Default for Config {
             auto_update: true,
             edition: "normal".into(),
             server_address: String::new(),
+            rust_mode: "server".into(),
+            selected_world: String::new(),
+            eula_accepted: false,
         }
     }
 }

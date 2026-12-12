@@ -10,6 +10,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionResult;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -17,6 +18,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 
 import dev.gargclient.module.HudModule;
 import dev.gargclient.module.Modules;
@@ -55,6 +57,15 @@ public final class GargClient implements ClientModInitializer {
 				VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "hud"), GargClient::extractHud);
 
 		ClientTickEvents.END_CLIENT_TICK.register(GargClient::tick);
+
+		// Reach + combo: this event also fires on the client when you hit something.
+		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+			Minecraft mc = Minecraft.getInstance();
+			if (mc.player != null && player == mc.player) {
+				CombatTracker.onAttack(mc.player, entity);
+			}
+			return InteractionResult.PASS;
+		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
 			stopZoom(mc);
 			GargConfig.get().save();
@@ -63,6 +74,7 @@ public final class GargClient implements ClientModInitializer {
 
 	private static void tick(Minecraft mc) {
 		GargConfig cfg = GargConfig.get();
+		CombatTracker.tick(mc);
 
 		while (editorKey.consumeClick()) {
 			if (mc.screen == null) {

@@ -11,6 +11,8 @@ mod mods;
 mod net;
 mod paths;
 mod progress;
+mod server;
+mod sysinfo;
 mod updater;
 mod version;
 
@@ -140,7 +142,8 @@ fn main() -> Result<()> {
             store.upsert(acc.clone());
             store.save(&paths)?;
             let prepared = launch::prepare(&paths, &cfg, &report)?;
-            let code = launch::run(&prepared, &cfg, &paths, &acc, &report)?;
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let code = launch::run(&prepared, &cfg, &paths, &acc, &report, &stop)?;
             std::process::exit(code);
         }
     }

@@ -32,6 +32,8 @@ struct App {
     server: String,
     account_uuid: Option<String>,
     account_label: String,
+    /// Set when started by the launcher for a singleplayer world.
+    world: Option<String>,
     chat_input: String,
     last_walk: WalkDirection,
     jumping: bool,
@@ -55,6 +57,7 @@ fn arg(name: &str) -> Option<String> {
 fn main() -> eframe::Result<()> {
     let server = arg("--server").unwrap_or_default();
     let account_uuid = arg("--account");
+    let world = arg("--singleplayer");
     let account_label = match account::load(account_uuid.as_deref()) {
         Ok(a) => format!("{}{}", a.name, if a.offline { " (offline)" } else { "" }),
         Err(_) => "no account".into(),
@@ -64,6 +67,7 @@ fn main() -> eframe::Result<()> {
         server,
         account_uuid,
         account_label,
+        world,
         chat_input: String::new(),
         last_walk: WalkDirection::None,
         jumping: false,
@@ -266,19 +270,29 @@ impl eframe::App for App {
                 ui.add_space(16.0);
                 let status = self.shared.lock().status.clone();
                 let busy = matches!(status, Status::Connecting(_) | Status::Online(_));
-                ui.add_enabled(
-                    !busy,
-                    egui::TextEdit::singleline(&mut self.server).hint_text("server address").desired_width(240.0),
-                );
-                if busy {
-                    if ui.button("Disconnect").clicked() {
-                        self.send(Command::Disconnect);
+                if let Some(world) = &self.world {
+                    ui.label(RichText::new(format!("Singleplayer · {world}")).strong());
+                    if !busy && ui.button("Rejoin").clicked() {
+                        self.connect(&ctx);
                     }
-                } else if ui.button("Connect").clicked() {
-                    self.connect(&ctx);
+                } else {
+                    ui.add_enabled(
+                        !busy,
+                        egui::TextEdit::singleline(&mut self.server).hint_text("server address").desired_width(240.0),
+                    );
+                    if busy {
+                        if ui.button("Disconnect").clicked() {
+                            self.send(Command::Disconnect);
+                        }
+                    } else if ui.button("Connect").clicked() {
+                        self.connect(&ctx);
+                    }
                 }
+                let single = self.world.is_some();
                 let (txt, col) = match &status {
                     Status::Idle => ("Not connected".to_string(), MUTED),
+                    Status::Connecting(_) if single => ("Joining your world…".to_string(), ACCENT),
+                    Status::Online(_) if single => ("● Playing — close this window to save and quit".to_string(), GOOD),
                     Status::Connecting(a) => (format!("Connecting to {a}…"), ACCENT),
                     Status::Online(a) => (format!("● Online on {a}"), GOOD),
                     Status::Disconnected(why) => (format!("Disconnected: {why}"), BAD),

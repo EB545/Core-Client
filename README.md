@@ -69,6 +69,8 @@ Tokens are stored in `accounts.json` in the data folder. On macOS and Linux, onl
 | Key | Action |
 |---|---|
 | Right Shift | HUD editor: drag modules to move them, right-click to turn them on or off |
+
+HUD modules: FPS, CPS, keystrokes, coordinates, ping, clock, sprint status, armor durability, potion timers, reach, combo counter, speed, item counter (totems, gapples, pearls, arrows), compass, memory use and server address. Some start turned off. Right-click them in the editor to turn them on.
 | C (hold) | Zoom |
 | V | Toggle sprint |
 
@@ -101,7 +103,11 @@ The launcher's home screen has a switch between two editions:
 - **Garg Normal**: the real Minecraft (Java) with the GargClient HUD mod, Sodium and so on. Use this to actually play.
 - **Garg Rust**: a separate client written entirely in Rust (`garg-rust/`). Stage 1 joins a 26.1.2 server with your launcher account. You can chat (including /commands), see the player list, health, hunger and position, walk with WASD, jump, sneak and turn, and see the world as a live top-down map. It does not draw the 3D world yet.
 
-Garg Rust is downloaded from your GitHub release (`GargRust.exe`) the first time you press PLAY with it selected. Type the server address on the home screen.
+Garg Rust has two modes, picked on the home screen:
+- **Server**: type an address and join it.
+- **Singleplayer**: create worlds (name, seed, game mode, difficulty, cheats). When you press PLAY, the launcher runs Mojang's official Minecraft server for that world on your PC (only reachable from your PC), connects Garg Rust to it, and saves and stops the world when you close Garg Rust. The first time, you have to accept the Minecraft EULA. Worlds are kept in the data folder under `worlds/`.
+
+Garg Rust is downloaded from your GitHub release (`GargRust.exe`) the first time you press PLAY with it selected.
 
 Notes:
 - Offline accounts can only join servers with `online-mode=false`.

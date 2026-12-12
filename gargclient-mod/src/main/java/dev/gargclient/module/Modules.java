@@ -9,10 +9,15 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
+import dev.gargclient.CombatTracker;
 import dev.gargclient.CpsTracker;
 import dev.gargclient.GargConfig;
 import dev.gargclient.GargClient;
@@ -35,6 +40,13 @@ public final class Modules {
 		ALL.add(new KeystrokesModule());
 		ALL.add(new Armor());
 		ALL.add(new Potions());
+		ALL.add(new Reach());
+		ALL.add(new Combo());
+		ALL.add(new Speed());
+		ALL.add(new ItemCounter());
+		ALL.add(new Compass());
+		ALL.add(new Memory());
+		ALL.add(new ServerAddress());
 	}
 
 	public static void resetLayout() {
@@ -200,6 +212,147 @@ public final class Modules {
 		private static String roman(int n) {
 			String[] r = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
 			return n >= 1 && n <= 10 ? r[n - 1] : Integer.toString(n);
+		}
+	}
+
+	static final class Reach extends LinesModule {
+		Reach() {
+			super("reach", "Reach", true, 110, 4);
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			double r = CombatTracker.reach();
+			if (r < 0) {
+				return editing ? List.of("3.12 blocks") : List.of();
+			}
+			return List.of(String.format("%.2f blocks", r));
+		}
+	}
+
+	static final class Combo extends LinesModule {
+		Combo() {
+			super("combo", "Combo", true, 110, 20);
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			int c = CombatTracker.combo();
+			if (c < 2) {
+				return editing ? List.of("4 Combo") : List.of();
+			}
+			return List.of(c + " Combo");
+		}
+	}
+
+	static final class Speed extends LinesModule {
+		Speed() {
+			super("speed", "Speed", false, 110, 36);
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			return List.of(String.format("%.1f b/s", CombatTracker.speed()));
+		}
+	}
+
+	static final class ItemCounter extends LinesModule {
+		ItemCounter() {
+			super("items", "Item counter", true, 110, 52);
+		}
+
+		private static int count(Inventory inv, Item... items) {
+			int n = 0;
+			for (int i = 0; i < inv.getContainerSize(); i++) {
+				ItemStack s = inv.getItem(i);
+				for (Item it : items) {
+					if (s.is(it)) {
+						n += s.getCount();
+					}
+				}
+			}
+			return n;
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			List<String> out = new ArrayList<>();
+			if (mc.player != null) {
+				Inventory inv = mc.player.getInventory();
+				int totems = count(inv, Items.TOTEM_OF_UNDYING);
+				int gapples = count(inv, Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE);
+				int pearls = count(inv, Items.ENDER_PEARL);
+				int arrows = count(inv, Items.ARROW, Items.SPECTRAL_ARROW, Items.TIPPED_ARROW);
+				if (totems > 0) {
+					out.add("Totems  " + totems);
+				}
+				if (gapples > 0) {
+					out.add("Gapples  " + gapples);
+				}
+				if (pearls > 0) {
+					out.add("Pearls  " + pearls);
+				}
+				if (arrows > 0) {
+					out.add("Arrows  " + arrows);
+				}
+			}
+			if (out.isEmpty() && editing) {
+				out.add("Totems  2");
+				out.add("Gapples  12");
+				out.add("Pearls  16");
+			}
+			return out;
+		}
+	}
+
+	static final class Compass extends LinesModule {
+		private static final String[] NAMES = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+
+		Compass() {
+			super("compass", "Compass", false, 200, 4);
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			if (mc.player == null) {
+				return editing ? List.of("NW  315°") : List.of();
+			}
+			// Minecraft's yaw 0 faces south; turn it into a heading from north.
+			float heading = ((mc.player.getYRot() + 180f) % 360f + 360f) % 360f;
+			String name = NAMES[Math.round(heading / 45f) % 8];
+			return List.of(name + "  " + Math.round(heading) + "°");
+		}
+	}
+
+	static final class Memory extends LinesModule {
+		Memory() {
+			super("memory", "Memory", false, 200, 20);
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			Runtime rt = Runtime.getRuntime();
+			long used = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+			long max = rt.maxMemory() / (1024 * 1024);
+			return List.of("Mem " + used + " / " + max + " MB");
+		}
+	}
+
+	static final class ServerAddress extends LinesModule {
+		ServerAddress() {
+			super("server", "Server address", false, 200, 36);
+		}
+
+		@Override
+		protected List<String> lines(Minecraft mc, boolean editing) {
+			if (mc.hasSingleplayerServer()) {
+				return List.of("Singleplayer");
+			}
+			ServerData data = mc.getCurrentServer();
+			if (data == null) {
+				return editing ? List.of("play.example.net") : List.of();
+			}
+			return List.of(data.ip);
 		}
 	}
 

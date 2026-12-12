@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{bail, Context, Result};
 
@@ -13,7 +14,7 @@ use crate::net::{self, Download};
 use crate::paths::Paths;
 use crate::progress::{Event, Reporter};
 use crate::version::{self, Argument, Features, JavaVersion, VersionJson};
-use crate::{assets, java, mods, updater};
+use crate::{assets, java, mods, server, updater};
 
 pub struct Prepared {
     pub version: VersionJson,
@@ -252,7 +253,14 @@ pub fn build_args(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account) -> V
 }
 
 /// Start the game and stream its output. Returns the exit code.
-pub fn run(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account, report: &Reporter) -> Result<i32> {
+pub fn run(
+    p: &Prepared,
+    cfg: &Config,
+    paths: &Paths,
+    acc: &Account,
+    report: &Reporter,
+    stop: &AtomicBool,
+) -> Result<i32> {
     let args = build_args(p, cfg, paths, acc);
     let shown: Vec<String> = args
         .iter()
@@ -286,7 +294,19 @@ pub fn run(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account, report: &Re
             }
         }));
     }
-    let status = child.wait()?;
+    report(Event::Running(true));
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if stop.load(Ordering::Relaxed) {
+            report(Event::Log("[launcher] stopping the game".into()));
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    report(Event::Running(false));
     for t in readers {
         let _ = t.join();
     }
@@ -346,8 +366,8 @@ mod tests {
     }
 }
 
-/// Find (or download) GargRust.exe and start it, connected to the configured server.
-pub fn run_rust(paths: &Paths, cfg: &Config, acc: &Account, report: &Reporter) -> Result<()> {
+/// Find GargRust.exe: next to the launcher, or downloaded from the latest GitHub release.
+fn find_rust_exe(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<PathBuf> {
     let name = if cfg!(windows) { "GargRust.exe" } else { "GargRust" };
     let mut exe = std::env::current_exe()
         .ok()
@@ -364,27 +384,56 @@ pub fn run_rust(paths: &Paths, cfg: &Config, acc: &Account, report: &Reporter) -
             Err(e) => report(Event::Log(format!("[rust] couldn't download Garg Rust: {e:#}"))),
         }
     }
-    let exe = match exe {
-        Some(e) => e,
-        None => {
-            let cached = paths.root.join("garg-rust").join(name);
-            if cached.exists() {
-                cached
-            } else {
-                bail!(
-                    "Garg Rust isn't installed. Set your GitHub repo in Settings → Updates and publish a release, \
-                     or put {name} next to GargClient.exe."
-                );
-            }
-        }
-    };
-    report(Event::Stage(format!("Starting Garg Rust as {}", acc.name)));
+    if let Some(e) = exe {
+        return Ok(e);
+    }
+    let cached = paths.root.join("garg-rust").join(name);
+    if cached.exists() {
+        return Ok(cached);
+    }
+    bail!(
+        "Garg Rust isn't installed. Set your GitHub repo in Settings → Updates and publish a release, \
+         or put {name} next to GargClient.exe."
+    )
+}
+
+/// Start Garg Rust. In singleplayer, also runs the world's local server until Garg Rust closes.
+pub fn run_rust(paths: &Paths, cfg: &Config, acc: &Account, report: &Reporter, stop: &AtomicBool) -> Result<String> {
+    let exe = find_rust_exe(paths, cfg, report)?;
     let mut cmd = Command::new(&exe);
     cmd.arg("--account").arg(&acc.uuid);
-    if !cfg.server_address.trim().is_empty() {
-        cmd.arg("--server").arg(cfg.server_address.trim());
+
+    if cfg.rust_mode != "singleplayer" {
+        if !cfg.server_address.trim().is_empty() {
+            cmd.arg("--server").arg(cfg.server_address.trim());
+        }
+        report(Event::Stage(format!("Starting Garg Rust as {}", acc.name)));
+        cmd.spawn().with_context(|| format!("starting {}", exe.display()))?;
+        return Ok("Garg Rust started".into());
     }
-    cmd.spawn().with_context(|| format!("starting {}", exe.display()))?;
-    report(Event::Stage("Garg Rust is running".into()));
-    Ok(())
+
+    let world = cfg.selected_world.trim();
+    if world.is_empty() {
+        bail!("Pick or create a world first.");
+    }
+    let mut srv = server::start(paths, cfg, world, acc, report)?;
+    cmd.arg("--server").arg(format!("127.0.0.1:{}", srv.port)).arg("--singleplayer").arg(world);
+    report(Event::Stage(format!("Playing '{world}' in Garg Rust")));
+    let mut child = cmd.spawn().with_context(|| format!("starting {}", exe.display()))?;
+    report(Event::Running(true));
+    loop {
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        if stop.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    report(Event::Stage("Saving the world…".into()));
+    srv.stop();
+    report(Event::Running(false));
+    Ok(format!("World '{world}' saved"))
 }
+

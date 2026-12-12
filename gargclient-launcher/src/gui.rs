@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -14,7 +15,8 @@ use crate::auth::{self, AccountStore};
 use crate::config::Config;
 use crate::paths::Paths;
 use crate::progress::{Event, Reporter};
-use crate::{launch, net, updater};
+use crate::server::{self, WorldInfo};
+use crate::{launch, net, sysinfo, updater};
 
 // ---------- palette ----------
 
@@ -60,6 +62,11 @@ enum Update {
     Failed(String),
 }
 
+enum UpdMsg {
+    State(Update),
+    News { title: String, notes: String },
+}
+
 enum Msg {
     Event(Event),
     LoggedIn(Result<auth::Account, String>),
@@ -83,7 +90,13 @@ struct App {
     error: Option<String>,
     dirty: bool,
     update: Update,
-    upd_rx: Option<Receiver<Update>>,
+    upd_rx: Option<Receiver<UpdMsg>>,
+    running: bool,
+    stop: Arc<AtomicBool>,
+    news: Option<(String, String)>,
+    total_mb: Option<u64>,
+    worlds: Vec<WorldInfo>,
+    new_world: Option<WorldInfo>,
 }
 
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
@@ -115,6 +128,12 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         dirty: false,
         update: Update::Idle,
         upd_rx: None,
+        running: false,
+        stop: Arc::new(AtomicBool::new(false)),
+        news: None,
+        total_mb: sysinfo::total_memory_mb(),
+        worlds: vec![],
+        new_world: None,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -133,8 +152,10 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
             let mut app = app;
-            if app.cfg.auto_update && !app.cfg.update_repo.trim().is_empty() {
-                app.check_updates(&cc.egui_ctx, true);
+            app.worlds = server::list_worlds(&app.paths);
+            if !app.cfg.update_repo.trim().is_empty() {
+                let install = app.cfg.auto_update;
+                app.check_updates(&cc.egui_ctx, install);
             }
             Ok(Box::new(app))
         }),
@@ -368,7 +389,7 @@ impl App {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let send = |u: Update| {
-                let _ = tx.send(u);
+                let _ = tx.send(UpdMsg::State(u));
                 ctx.request_repaint();
             };
             let http = match net::client() {
@@ -379,6 +400,7 @@ impl App {
                 Ok(r) => r,
                 Err(e) => return send(Update::Failed(format!("{e:#}"))),
             };
+            let _ = tx.send(UpdMsg::News { title: rel.title.clone(), notes: rel.notes.clone() });
             if !updater::is_newer(&rel.version, updater::CURRENT) {
                 return send(Update::UpToDate);
             }
@@ -395,8 +417,11 @@ impl App {
 
     fn drain_updates(&mut self) {
         let Some(rx) = &self.upd_rx else { return };
-        while let Ok(u) = rx.try_recv() {
-            self.update = u;
+        while let Ok(m) = rx.try_recv() {
+            match m {
+                UpdMsg::State(u) => self.update = u,
+                UpdMsg::News { title, notes } => self.news = Some((title, notes)),
+            }
         }
         if let Update::Installed(_) = self.update {
             // Give the banner one frame, then restart into the new version.
@@ -442,6 +467,8 @@ impl App {
         let report = self.reporter(ctx, tx.clone());
         let (paths, cfg) = (self.paths.clone(), self.cfg.clone());
         let ctx2 = ctx.clone();
+        let stop = self.stop.clone();
+        stop.store(false, Ordering::Relaxed);
         self.rx = Some(rx);
         self.busy = true;
         self.error = None;
@@ -455,14 +482,13 @@ impl App {
                 store.upsert(acc.clone());
                 store.save(&paths)?;
                 if cfg.is_rust() && launch_game {
-                    launch::run_rust(&paths, &cfg, &acc, &report)?;
-                    return Ok("Garg Rust started".into());
+                    return launch::run_rust(&paths, &cfg, &acc, &report, &stop);
                 }
                 let prepared = launch::prepare(&paths, &cfg, &report)?;
                 if !launch_game {
                     return Ok("Everything is installed".into());
                 }
-                let code = launch::run(&prepared, &cfg, &paths, &acc, &report)?;
+                let code = launch::run(&prepared, &cfg, &paths, &acc, &report, &stop)?;
                 Ok(if code == 0 {
                     "Ready to play".into()
                 } else {
@@ -485,6 +511,7 @@ impl App {
                     self.progress = None;
                 }
                 Msg::Event(Event::Progress { done, total }) => self.progress = Some((done, total)),
+                Msg::Event(Event::Running(r)) => self.running = r,
                 Msg::Event(Event::Log(l)) => {
                     self.log.push_back(l);
                     while self.log.len() > 3000 {
@@ -513,6 +540,7 @@ impl App {
                     done = true;
                 }
                 Msg::Finished(res) => {
+                    self.running = false;
                     match res {
                         Ok(s) => self.stage = s,
                         Err(e) => {
@@ -703,9 +731,15 @@ impl App {
         let play_rect = Rect::from_min_size(Pos2::new(hero.left() + 34.0, hero.bottom() - 100.0), Vec2::new(width - 68.0, 76.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(play_rect));
         child.horizontal(|ui| {
-            let label = if self.busy { "LAUNCHING…" } else { "PLAY" };
-            if big_button(ui, label, Vec2::new(240.0, 58.0), !self.busy) {
-                self.start_play(ctx, true);
+            if self.running {
+                if big_button(ui, "STOP", Vec2::new(240.0, 58.0), true) {
+                    self.stop.store(true, Ordering::Relaxed);
+                }
+            } else {
+                let label = if self.busy { "LAUNCHING…" } else { "PLAY" };
+                if big_button(ui, label, Vec2::new(240.0, 58.0), !self.busy) {
+                    self.start_play(ctx, true);
+                }
             }
             ui.add_space(14.0);
             ui.vertical(|ui| {
@@ -720,7 +754,14 @@ impl App {
                     }
                 } else {
                     let who = self.store.selected().map(|a| a.name.clone()).unwrap_or_else(|| "no account".into());
-                    let line = if self.cfg.is_rust() {
+                    let line = if self.cfg.is_rust() && self.cfg.rust_mode == "singleplayer" {
+                        let w = if self.cfg.selected_world.is_empty() {
+                            "no world selected".to_string()
+                        } else {
+                            format!("world: {}", self.cfg.selected_world)
+                        };
+                        format!("{who} · Singleplayer · {w}")
+                    } else if self.cfg.is_rust() {
                         let server = if self.cfg.server_address.trim().is_empty() {
                             "no server set".to_string()
                         } else {
@@ -738,24 +779,7 @@ impl App {
         ui.add_space(16.0);
 
         if self.cfg.is_rust() {
-            card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new("GARG RUST · SERVER").size(11.0).strong().color(MUTED));
-                ui.horizontal(|ui| {
-                    self.dirty |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.cfg.server_address)
-                                .hint_text("e.g. Domuzarg.exaroton.me")
-                                .desired_width(320.0),
-                        )
-                        .changed();
-                    ui.label(
-                        RichText::new("Offline accounts only work on servers with online-mode off.")
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                });
-            });
+            self.rust_card(ui);
             ui.add_space(14.0);
         }
 
@@ -820,6 +844,208 @@ impl App {
                     ui.add_space(18.0);
                 }
             });
+        });
+        self.news_card(ui);
+    }
+
+    fn news_card(&mut self, ui: &mut egui::Ui) {
+        let Some((title, notes)) = self.news.clone() else { return };
+        ui.add_space(14.0);
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("WHAT'S NEW").size(11.0).strong().color(MUTED));
+            ui.label(RichText::new(&title).size(18.0).strong());
+            let notes = notes.trim();
+            if notes.is_empty() {
+                ui.label(RichText::new("No release notes.").color(MUTED));
+            } else {
+                for line in notes.lines().take(12) {
+                    let line = line.trim_start_matches(['#', '*', '-', ' ']).trim();
+                    if !line.is_empty() {
+                        ui.label(RichText::new(format!("• {line}")).color(Color32::from_rgb(200, 204, 222)));
+                    }
+                }
+            }
+        });
+    }
+
+    fn rust_card(&mut self, ui: &mut egui::Ui) {
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("GARG RUST").size(11.0).strong().color(MUTED));
+                ui.add_space(10.0);
+                for (key, label) in [("server", "Server"), ("singleplayer", "Singleplayer")] {
+                    let on = self.cfg.rust_mode == key;
+                    let b = egui::Button::new(RichText::new(label).color(if on { Color32::WHITE } else { MUTED }))
+                        .fill(if on { ACCENT } else { CARD_HOVER });
+                    if ui.add_enabled(!self.busy, b).clicked() {
+                        self.cfg.rust_mode = key.into();
+                        self.dirty = true;
+                    }
+                }
+            });
+            ui.add_space(4.0);
+
+            if self.cfg.rust_mode != "singleplayer" {
+                ui.horizontal(|ui| {
+                    self.dirty |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.cfg.server_address)
+                                .hint_text("e.g. Domuzarg.exaroton.me")
+                                .desired_width(320.0),
+                        )
+                        .changed();
+                    ui.label(
+                        RichText::new("Offline accounts only work on servers with online-mode off.")
+                            .size(12.0)
+                            .color(MUTED),
+                    );
+                });
+                return;
+            }
+
+            // --- Singleplayer ---
+            if !self.cfg.eula_accepted {
+                ui.label("Singleplayer runs Mojang's official Minecraft server on your PC for your world.");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("To run it you must agree to the");
+                    ui.hyperlink_to("Minecraft EULA", server::EULA_URL);
+                    ui.label(".");
+                });
+                if ui.button("I have read and agree to the Minecraft EULA").clicked() {
+                    self.cfg.eula_accepted = true;
+                    self.dirty = true;
+                }
+                return;
+            }
+
+            if self.worlds.is_empty() && self.new_world.is_none() {
+                ui.label(RichText::new("No worlds yet.").color(MUTED));
+            }
+            let mut delete = None;
+            for w in &self.worlds {
+                let selected = self.cfg.selected_world == w.name;
+                egui::Frame::new()
+                    .fill(if selected { CARD_HOVER } else { Color32::TRANSPARENT })
+                    .stroke(if selected { Stroke::new(1.0, ACCENT.gamma_multiply(0.6)) } else { Stroke::NONE })
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let resp = ui.add(
+                                egui::Label::new(RichText::new(&w.name).strong()).sense(Sense::click()),
+                            );
+                            let mut info = format!("{} · {}", w.gamemode, w.difficulty);
+                            if w.cheats {
+                                info.push_str(" · cheats");
+                            }
+                            ui.label(RichText::new(info).size(12.0).color(MUTED));
+                            if resp.clicked() && !self.busy {
+                                self.cfg.selected_world = w.name.clone();
+                                self.dirty = true;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add_enabled(!self.busy, egui::Button::new("Delete")).clicked() {
+                                    delete = Some(w.name.clone());
+                                }
+                                if selected {
+                                    ui.label(RichText::new("✔ Selected").color(GOOD));
+                                } else if ui.add_enabled(!self.busy, egui::Button::new("Select")).clicked() {
+                                    self.cfg.selected_world = w.name.clone();
+                                    self.dirty = true;
+                                }
+                            });
+                        });
+                    });
+            }
+            if let Some(name) = delete {
+                // A second click within the same session is the confirmation.
+                if self.error.as_deref() == Some(&format!("Click Delete again to delete '{name}' forever.")) {
+                    if let Err(e) = server::delete_world(&self.paths, &name) {
+                        self.error = Some(e.to_string());
+                    } else {
+                        self.error = None;
+                        if self.cfg.selected_world == name {
+                            self.cfg.selected_world.clear();
+                            self.dirty = true;
+                        }
+                    }
+                    self.worlds = server::list_worlds(&self.paths);
+                } else {
+                    self.error = Some(format!("Click Delete again to delete '{name}' forever."));
+                }
+            }
+
+            ui.add_space(4.0);
+            if let Some(nw) = &mut self.new_world {
+                let mut create = false;
+                let mut cancel = false;
+                egui::Frame::new()
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::Grid::new("new_world").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                            ui.label("Name");
+                            ui.add(egui::TextEdit::singleline(&mut nw.name).desired_width(220.0));
+                            ui.end_row();
+                            ui.label("Seed");
+                            ui.add(egui::TextEdit::singleline(&mut nw.seed).hint_text("random").desired_width(220.0));
+                            ui.end_row();
+                            ui.label("Game mode");
+                            egui::ComboBox::from_id_salt("gm").selected_text(nw.gamemode.clone()).show_ui(ui, |ui| {
+                                for m in ["survival", "creative", "adventure"] {
+                                    ui.selectable_value(&mut nw.gamemode, m.to_string(), m);
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("Difficulty");
+                            egui::ComboBox::from_id_salt("diff").selected_text(nw.difficulty.clone()).show_ui(ui, |ui| {
+                                for d in ["peaceful", "easy", "normal", "hard"] {
+                                    ui.selectable_value(&mut nw.difficulty, d.to_string(), d);
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("Cheats (/commands)");
+                            switch(ui, &mut nw.cheats);
+                            ui.end_row();
+                        });
+                        ui.horizontal(|ui| {
+                            create = ui.button("Create world").clicked();
+                            cancel = ui.button("Cancel").clicked();
+                        });
+                    });
+                if create {
+                    let info = nw.clone();
+                    match server::create_world(&self.paths, &info) {
+                        Ok(()) => {
+                            self.cfg.selected_world = info.name.clone();
+                            self.dirty = true;
+                            self.new_world = None;
+                            self.worlds = server::list_worlds(&self.paths);
+                        }
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
+                } else if cancel {
+                    self.new_world = None;
+                }
+            } else if ui.add_enabled(!self.busy, egui::Button::new("+ New world")).clicked() {
+                self.new_world = Some(WorldInfo {
+                    name: format!("New World {}", self.worlds.len() + 1),
+                    gamemode: "survival".into(),
+                    difficulty: "normal".into(),
+                    cheats: false,
+                    seed: String::new(),
+                });
+            }
+            ui.label(
+                RichText::new("The first start of a world takes a minute while it's generated. It saves when you close Garg Rust.")
+                    .size(12.0)
+                    .color(MUTED),
+            );
         });
     }
 
@@ -938,11 +1164,35 @@ impl App {
             ui.label(RichText::new("GAME").size(11.0).strong().color(MUTED));
             egui::Grid::new("game").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label("Memory");
-                let mut gb = self.cfg.memory_mb as f32 / 1024.0;
-                if ui.add(egui::Slider::new(&mut gb, 1.0..=16.0).step_by(0.5).suffix(" GB")).changed() {
-                    self.cfg.memory_mb = (gb * 1024.0) as u32;
-                    self.dirty = true;
-                }
+                ui.vertical(|ui| {
+                    let max_gb = self
+                        .total_mb
+                        .map(|t| ((t as f32 / 1024.0) - 1.5).clamp(2.0, 32.0))
+                        .unwrap_or(16.0);
+                    let mut gb = self.cfg.memory_mb as f32 / 1024.0;
+                    if ui.add(egui::Slider::new(&mut gb, 1.0..=max_gb).step_by(0.5).suffix(" GB")).changed() {
+                        self.cfg.memory_mb = (gb * 1024.0) as u32;
+                        self.dirty = true;
+                    }
+                    if let Some(t) = self.total_mb {
+                        let rec = sysinfo::recommended_mb(t);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Your PC has {:.0} GB · recommended {:.1} GB",
+                                    t as f32 / 1024.0,
+                                    rec as f32 / 1024.0
+                                ))
+                                .size(12.0)
+                                .color(MUTED),
+                            );
+                            if self.cfg.memory_mb != rec && ui.small_button("Use").clicked() {
+                                self.cfg.memory_mb = rec;
+                                self.dirty = true;
+                            }
+                        });
+                    }
+                });
                 ui.end_row();
 
                 ui.label("Window size");
@@ -1052,10 +1302,17 @@ impl App {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Open game folder").clicked() {
-                let dir = self.paths.instance(&self.cfg.instance);
-                let _ = std::fs::create_dir_all(&dir);
-                let _ = open::that(dir);
+            let game = self.paths.instance(&self.cfg.instance);
+            for (label, dir) in [
+                ("Game folder", game.clone()),
+                ("Screenshots", game.join("screenshots")),
+                ("Logs", game.join("logs")),
+                ("Worlds (Garg Rust)", server::worlds_dir(&self.paths)),
+            ] {
+                if ui.button(label).clicked() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = open::that(dir);
+                }
             }
             if ui.add_enabled(!self.busy, egui::Button::new("Reinstall / verify files")).clicked() {
                 let ctx = ui.ctx().clone();

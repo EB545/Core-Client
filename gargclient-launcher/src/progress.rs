@@ -12,6 +12,8 @@ pub enum Event {
     Log(String),
     /// The Microsoft sign-in needs the user to enter a code.
     DeviceCode { url: String, code: String },
+    /// The game (or Garg Rust) started/stopped running.
+    Running(bool),
 }
 
 pub type Reporter = Arc<dyn Fn(Event) + Send + Sync>;
@@ -28,5 +30,6 @@ pub fn stdout_reporter() -> Reporter {
         Event::DeviceCode { url, code } => {
             println!("\nSign in: open {url} and enter the code {code}\n");
         }
+        Event::Running(_) => {}
     })
 }
