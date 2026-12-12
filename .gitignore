@@ -1,0 +1,6 @@
+gargclient-launcher/target/
+gargclient-mod/build/
+gargclient-mod/.gradle/
+gargclient-mod/run/
+.idea/
+*.iml

@@ -1,0 +1,122 @@
+package dev.gargclient;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.mojang.blaze3d.platform.InputConstants;
+
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.Identifier;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+
+import dev.gargclient.module.HudModule;
+import dev.gargclient.module.Modules;
+import dev.gargclient.screen.HudEditorScreen;
+
+public final class GargClient implements ClientModInitializer {
+	public static final String MOD_ID = "gargclient";
+	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+	private static final KeyMapping.Category CATEGORY =
+			KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "main"));
+
+	private static KeyMapping editorKey;
+	private static KeyMapping zoomKey;
+	private static KeyMapping sprintKey;
+
+	// Zoom restores these when the key is released.
+	private static boolean zooming;
+	private static int savedFov;
+	private static boolean savedSmooth;
+
+	@Override
+	public void onInitializeClient() {
+		GargConfig.get();
+		Modules.init();
+		Modules.log();
+
+		editorKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.gargclient.editor", InputConstants.Type.KEYSYM, InputConstants.KEY_RSHIFT, CATEGORY));
+		zoomKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.gargclient.zoom", InputConstants.Type.KEYSYM, InputConstants.KEY_C, CATEGORY));
+		sprintKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.gargclient.toggle_sprint", InputConstants.Type.KEYSYM, InputConstants.KEY_V, CATEGORY));
+
+		HudElementRegistry.attachElementBefore(
+				VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "hud"), GargClient::extractHud);
+
+		ClientTickEvents.END_CLIENT_TICK.register(GargClient::tick);
+		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
+			stopZoom(mc);
+			GargConfig.get().save();
+		});
+	}
+
+	private static void tick(Minecraft mc) {
+		GargConfig cfg = GargConfig.get();
+
+		while (editorKey.consumeClick()) {
+			if (mc.screen == null) {
+				mc.setScreen(new HudEditorScreen());
+			}
+		}
+
+		while (sprintKey.consumeClick()) {
+			if (cfg.toggleSprint) {
+				cfg.sprintToggled = !cfg.sprintToggled;
+				if (!cfg.sprintToggled) {
+					mc.options.keySprint.setDown(false);
+				}
+				cfg.save();
+			}
+		}
+		if (cfg.toggleSprint && cfg.sprintToggled && mc.player != null && mc.screen == null) {
+			mc.options.keySprint.setDown(true);
+		}
+
+		// Zoom: lower the FOV while held (vanilla's lowest is 30) and smooth the camera.
+		if (zoomKey.isDown() && mc.screen == null) {
+			if (!zooming) {
+				zooming = true;
+				savedFov = mc.options.fov().get();
+				savedSmooth = mc.options.smoothCamera;
+				mc.options.fov().set(Math.max(30, Math.min(110, cfg.zoomFov)));
+				if (cfg.smoothZoom) {
+					mc.options.smoothCamera = true;
+				}
+			}
+		} else {
+			stopZoom(mc);
+		}
+	}
+
+	private static void stopZoom(Minecraft mc) {
+		if (zooming) {
+			zooming = false;
+			mc.options.fov().set(savedFov);
+			mc.options.smoothCamera = savedSmooth;
+		}
+	}
+
+	private static void extractHud(GuiGraphicsExtractor graphics, DeltaTracker delta) {
+		Minecraft mc = Minecraft.getInstance();
+		CpsTracker.sample(mc);
+		if (mc.options.hideGui || mc.player == null || mc.screen instanceof HudEditorScreen) {
+			return;
+		}
+		for (HudModule m : Modules.ALL) {
+			if (m.state.enabled && m.hasContent(mc)) {
+				m.draw(graphics, mc, m.clampedX(mc), m.clampedY(mc), false);
+			}
+		}
+	}
+}

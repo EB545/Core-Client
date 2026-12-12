@@ -1,0 +1,7 @@
+{
+  "key.category.gargclient.main": "GargClient",
+  "key.gargclient.editor": "Open HUD editor",
+  "key.gargclient.zoom": "Zoom (hold)",
+  "key.gargclient.toggle_sprint": "Toggle sprint",
+  "gargclient.editor.title": "GargClient HUD editor"
+}

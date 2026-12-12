@@ -1,0 +1,67 @@
+# Builds GargClient.exe and the GargClient mod, then attaches them to the release.
+# Publish a release on GitHub with a tag like v1.0.1 and this runs by itself.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build (e.g. v1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version from the tag
+        id: v
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      # The launcher compares its own version with the release tag, so they must match.
+      - name: Stamp the version
+        run: |
+          sed -i "0,/^version = \".*\"/s//version = \"${{ steps.v.outputs.version }}\"/" gargclient-launcher/Cargo.toml
+          sed -i "s/^mod_version=.*/mod_version=${{ steps.v.outputs.version }}/" gargclient-mod/gradle.properties
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Build the mod
+        working-directory: gargclient-mod
+        shell: cmd
+        run: gradlew.bat build --no-daemon
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the launcher
+        working-directory: gargclient-launcher
+        run: cargo build --release
+
+      - name: Collect files and checksums
+        run: |
+          mkdir dist
+          cp gargclient-launcher/target/release/GargClient.exe dist/
+          cp gargclient-mod/build/libs/gargclient-${{ steps.v.outputs.version }}.jar dist/
+          cd dist
+          for f in *; do sha256sum "$f" | sed 's# \*# #' > "$f.sha256"; done
+          ls -la
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          files: dist/*
