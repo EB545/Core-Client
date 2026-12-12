@@ -5,6 +5,7 @@ mod assets;
 mod auth;
 mod config;
 mod gui;
+mod horizon;
 mod java;
 mod launch;
 mod mods;

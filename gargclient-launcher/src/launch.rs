@@ -366,74 +366,28 @@ mod tests {
     }
 }
 
-/// Find GargRust.exe: next to the launcher, or downloaded from the latest GitHub release.
-fn find_rust_exe(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<PathBuf> {
-    let name = if cfg!(windows) { "GargRust.exe" } else { "GargRust" };
-    let mut exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(name)))
-        .filter(|p| p.exists());
-    if !cfg.update_repo.trim().is_empty() {
-        report(Event::Stage("Checking Garg Rust".into()));
-        let http = net::client()?;
-        match updater::latest(&http, &cfg.update_repo)
-            .and_then(|rel| updater::ensure_rust_client(&http, &rel, &paths.root.join("garg-rust")))
-        {
-            Ok(Some(p)) => exe = Some(p),
-            Ok(None) => report(Event::Log("[rust] the latest release has no GargRust.exe".into())),
-            Err(e) => report(Event::Log(format!("[rust] couldn't download Garg Rust: {e:#}"))),
+/// Start Garg Rust: Horizon, the open-source Rust rewrite of Minecraft (see horizon.rs).
+/// Singleplayer worlds run inside Horizon itself, so no Java is involved.
+pub fn run_rust(paths: &Paths, cfg: &Config, _acc: &Account, report: &Reporter, stop: &AtomicBool) -> Result<String> {
+    let opts = if cfg.rust_mode == "singleplayer" {
+        let world = cfg.selected_world.trim();
+        if world.is_empty() {
+            bail!("Pick or create a world first (Worlds tab).");
         }
-    }
-    if let Some(e) = exe {
-        return Ok(e);
-    }
-    let cached = paths.root.join("garg-rust").join(name);
-    if cached.exists() {
-        return Ok(cached);
-    }
-    bail!(
-        "Garg Rust isn't installed. Set your GitHub repo in Settings → Updates and publish a release, \
-         or put {name} next to GargClient.exe."
-    )
-}
-
-/// Start Garg Rust. In singleplayer, also runs the world's local server until Garg Rust closes.
-pub fn run_rust(paths: &Paths, cfg: &Config, acc: &Account, report: &Reporter, stop: &AtomicBool) -> Result<String> {
-    let exe = find_rust_exe(paths, cfg, report)?;
-    let mut cmd = Command::new(&exe);
-    cmd.arg("--account").arg(&acc.uuid);
-
-    if cfg.rust_mode != "singleplayer" {
-        if !cfg.server_address.trim().is_empty() {
-            cmd.arg("--server").arg(cfg.server_address.trim());
+        let info = server::list_worlds(paths).into_iter().find(|w| w.name == world);
+        crate::horizon::PlayOptions {
+            world: Some(world.to_string()),
+            creative: info.as_ref().is_some_and(|w| w.gamemode == "creative"),
+            seed: info.map(|w| w.seed),
+            server: None,
         }
-        report(Event::Stage(format!("Starting Garg Rust as {}", acc.name)));
-        cmd.spawn().with_context(|| format!("starting {}", exe.display()))?;
-        return Ok("Garg Rust started".into());
-    }
-
-    let world = cfg.selected_world.trim();
-    if world.is_empty() {
-        bail!("Pick or create a world first.");
-    }
-    let mut srv = server::start(paths, cfg, world, acc, report)?;
-    cmd.arg("--server").arg(format!("127.0.0.1:{}", srv.port)).arg("--singleplayer").arg(world);
-    report(Event::Stage(format!("Playing '{world}' in Garg Rust")));
-    let mut child = cmd.spawn().with_context(|| format!("starting {}", exe.display()))?;
-    report(Event::Running(true));
-    loop {
-        if child.try_wait()?.is_some() {
-            break;
+    } else {
+        let addr = cfg.server_address.trim();
+        if addr.is_empty() {
+            bail!("Type a server address first.");
         }
-        if stop.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(250));
-    }
-    report(Event::Stage("Saving the world…".into()));
-    srv.stop();
-    report(Event::Running(false));
-    Ok(format!("World '{world}' saved"))
+        crate::horizon::PlayOptions { world: None, creative: false, seed: None, server: Some(addr.to_string()) }
+    };
+    crate::horizon::play(paths, &opts, report, stop)
 }
 

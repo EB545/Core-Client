@@ -16,6 +16,13 @@ pub enum Command {
     Jump(bool),
     Sneak(bool),
     Turn(f32),
+    /// Set exact look direction (yaw, pitch) from the 3D view.
+    Look(f32, f32),
+    /// Hold/release the attack button (mining, hitting).
+    Mine(bool),
+    /// Right click: use the item or the block you're looking at.
+    Use,
+    Hotbar(u8),
     Disconnect,
 }
 
@@ -43,6 +50,7 @@ pub struct Cell {
 pub struct Shared {
     pub status: Status,
     pub chat: VecDeque<String>,
+    pub chat_times: VecDeque<std::time::Instant>,
     pub players: Vec<(String, i32)>,
     pub health: f32,
     pub food: u32,
@@ -51,6 +59,14 @@ pub struct Shared {
     pub map: Vec<Cell>,
     pub map_center: (i32, i32),
     pub cmds: VecDeque<Command>,
+    /// Previous position + when `pos` was last updated, for smooth camera movement.
+    pub prev_pos: [f64; 3],
+    pub pos_at: std::time::Instant,
+    pub pitch: f32,
+    pub sneaking: bool,
+    pub hotbar: u8,
+    pub mesher: Option<Arc<crate::world_view::Mesher>>,
+    world_ptr: usize,
 }
 
 impl Default for Shared {
@@ -58,6 +74,7 @@ impl Default for Shared {
         Self {
             status: Status::Idle,
             chat: VecDeque::new(),
+            chat_times: VecDeque::new(),
             players: vec![],
             health: 20.0,
             food: 20,
@@ -66,6 +83,13 @@ impl Default for Shared {
             map: vec![Cell::default(); MAP_SIZE * MAP_SIZE],
             map_center: (0, 0),
             cmds: VecDeque::new(),
+            prev_pos: [0.0; 3],
+            pos_at: std::time::Instant::now(),
+            pitch: 0.0,
+            sneaking: false,
+            hotbar: 0,
+            mesher: None,
+            world_ptr: 0,
         }
     }
 }
@@ -73,8 +97,10 @@ impl Default for Shared {
 impl Shared {
     pub fn log(&mut self, line: impl Into<String>) {
         self.chat.push_back(line.into());
+        self.chat_times.push_back(std::time::Instant::now());
         while self.chat.len() > 500 {
             self.chat.pop_front();
+            self.chat_times.pop_front();
         }
     }
 }
@@ -152,6 +178,10 @@ fn handle(bot: &Client, event: Event, shared: &SharedRef) {
             let mut s = shared.lock();
             s.log(format!("» Disconnected: {why}"));
             s.status = Status::Disconnected(why);
+            if let Some(m) = &s.mesher {
+                *m.source.lock() = None;
+            }
+            s.world_ptr = 0;
             bot.exit();
         }
         Event::ConnectionFailed(e) => {
@@ -161,6 +191,26 @@ fn handle(bot: &Client, event: Event, shared: &SharedRef) {
             bot.exit();
         }
         Event::Tick => tick(bot, shared),
+        Event::ReceiveChunk(pos) => {
+            if let Some(m) = &shared.lock().mesher {
+                m.chunk_arrived(pos.x, pos.z);
+            }
+        }
+        Event::Packet(p) => {
+            use azalea::protocol::packets::game::ClientboundGamePacket as P;
+            let mesher = shared.lock().mesher.clone();
+            if let Some(m) = mesher {
+                match &*p {
+                    P::BlockUpdate(u) => m.block_changed(u.pos.x, u.pos.z),
+                    P::SectionBlocksUpdate(u) => {
+                        for st in &u.states {
+                            m.block_changed(u.section_pos.x * 16 + st.pos.x as i32, u.section_pos.z * 16 + st.pos.z as i32);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -182,8 +232,15 @@ fn tick(bot: &Client, shared: &SharedRef) {
             Command::Sneak(on) => bot.set_crouching(on),
             Command::Turn(delta) => {
                 let dir = bot.direction();
-                bot.set_direction(dir.y_rot() + delta, 0.0);
+                bot.set_direction(dir.y_rot() + delta, dir.x_rot());
             }
+            Command::Look(yaw, pitch) => bot.set_direction(yaw, pitch.clamp(-90.0, 90.0)),
+            Command::Mine(on) => bot.left_click_mine(on),
+            Command::Use => match bot.hit_result() {
+                azalea::core::hit_result::HitResult::Block(b) if !b.miss => bot.block_interact(b.block_pos),
+                _ => bot.start_use_item(),
+            },
+            Command::Hotbar(n) => bot.set_selected_hotbar_slot(n.min(8)),
             Command::Disconnect => {
                 bot.disconnect();
                 let mut s = shared.lock();
@@ -201,6 +258,10 @@ fn tick(bot: &Client, shared: &SharedRef) {
     let health = me.health();
     let food = bot.hunger().food;
     let yaw = bot.direction().y_rot();
+    let pitch = bot.direction().x_rot();
+    let sneaking = bot.crouching();
+    let hotbar = bot.selected_hotbar_slot();
+    let world = bot.world();
     let ticks = bot.ticks_connected();
 
     let mut players: Vec<(String, i32)> = bot
@@ -214,6 +275,21 @@ fn tick(bot: &Client, shared: &SharedRef) {
     let map = if ticks % 10 == 0 { Some(scan_map(bot, pos)) } else { None };
 
     let mut s = shared.lock();
+    s.prev_pos = s.pos;
+    s.pos_at = std::time::Instant::now();
+    s.pitch = pitch;
+    s.sneaking = sneaking;
+    s.hotbar = hotbar;
+    let ptr = Arc::as_ptr(&world) as *const () as usize;
+    if ptr != s.world_ptr {
+        s.world_ptr = ptr;
+        if let Some(m) = &s.mesher {
+            *m.source.lock() = Some(Arc::new(crate::world_view::AzaleaSource(world)));
+        }
+    }
+    if let Some(m) = &s.mesher {
+        *m.center.lock() = ((pos.x.floor() as i32).div_euclid(16), (pos.z.floor() as i32).div_euclid(16));
+    }
     s.pos = [pos.x, pos.y, pos.z];
     s.health = health;
     s.food = food;

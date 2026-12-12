@@ -98,20 +98,18 @@ Self-update only works for the Windows exe. On macOS and Linux, rebuild from sou
 
 ## Garg Normal and Garg Rust
 
-The launcher's home screen has a switch between two editions:
+The launcher's home screen switches between two editions:
 
-- **Garg Normal**: the real Minecraft (Java) with the GargClient HUD mod, Sodium and so on. Use this to actually play.
-- **Garg Rust**: a separate client written entirely in Rust (`garg-rust/`). Stage 1 joins a 26.1.2 server with your launcher account. You can chat (including /commands), see the player list, health, hunger and position, walk with WASD, jump, sneak and turn, and see the world as a live top-down map. It does not draw the 3D world yet.
+- **Garg Normal**: the real Minecraft 26.1.2 (Java) with the GargClient HUD mod, Sodium and your mods.
+- **Garg Rust**: Minecraft 26.3 rewritten from scratch in Rust, with no Java. This is
+  [Horizon](https://github.com/horizon-rust/horizon), an independent open-source project (LGPL-3.0,
+  not made by GargClient and not affiliated with Mojang). GargClient downloads Horizon's official
+  portable launcher from Horizon's GitHub releases and drives it:
+  - The first launch installs the game and prepares its files from Mojang, which takes a few minutes.
+  - Horizon needs a Microsoft account that owns Minecraft: Java Edition. When it asks, GargClient shows
+    the sign-in code (Horizon's sign-in is already approved by Mojang). Offline names don't work in Horizon.
+  - **Singleplayer:** create worlds in the Worlds tab (name, seed, survival or creative). Horizon runs them itself, entirely in Rust.
+  - **Server:** type an address on the home screen.
+  - Settings → Garg Rust has "Sign in to Horizon" and "Update Horizon".
 
-Garg Rust has two modes, picked on the home screen:
-- **Server**: type an address and join it.
-- **Singleplayer**: create worlds (name, seed, game mode, difficulty, cheats). When you press PLAY, the launcher runs Mojang's official Minecraft server for that world on your PC (only reachable from your PC), connects Garg Rust to it, and saves and stops the world when you close Garg Rust. The first time, you have to accept the Minecraft EULA. Worlds are kept in the data folder under `worlds/`.
-
-Garg Rust is downloaded from your GitHub release (`GargRust.exe`) the first time you press PLAY with it selected.
-
-Notes:
-- Offline accounts can only join servers with `online-mode=false`.
-- Servers that require signed chat may reject Garg Rust's chat messages.
-- Anticheat plugins may kick it, since its movement doesn't match the real game exactly.
-
-To build it yourself: `cd garg-rust`, then `cargo build --release`. It needs nightly Rust, which `rust-toolchain.toml` pins and rustup installs automatically.
+`garg-rust/` holds an earlier experimental client written for this project. The launcher no longer uses it.

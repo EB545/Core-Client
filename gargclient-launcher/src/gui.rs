@@ -1,4 +1,5 @@
-//! The launcher window: a dark sidebar layout with a home screen, mods, settings and log.
+//! The launcher window: a top navigation bar, a home screen with landscape art and a launch panel,
+//! and pages for mods, worlds, settings, accounts and the log.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -8,7 +9,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
+    self, Align2, Color32, CornerRadius, FontFamily, FontId, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
 };
 
 use crate::auth::{self, AccountStore};
@@ -20,18 +21,34 @@ use crate::{launch, net, sysinfo, updater};
 
 // ---------- palette ----------
 
-const BG: Color32 = Color32::from_rgb(11, 12, 18);
-const SIDEBAR: Color32 = Color32::from_rgb(16, 17, 26);
-const CARD: Color32 = Color32::from_rgb(22, 24, 36);
-const CARD_HOVER: Color32 = Color32::from_rgb(30, 33, 48);
-const BORDER: Color32 = Color32::from_rgb(38, 41, 60);
-const TEXT: Color32 = Color32::from_rgb(232, 234, 245);
-const MUTED: Color32 = Color32::from_rgb(140, 145, 170);
-const ACCENT: Color32 = Color32::from_rgb(255, 106, 61); // ember orange
-const ACCENT_HOT: Color32 = Color32::from_rgb(255, 140, 90);
-const ACCENT_2: Color32 = Color32::from_rgb(255, 61, 127); // magenta
-const GOOD: Color32 = Color32::from_rgb(80, 220, 150);
-const BAD: Color32 = Color32::from_rgb(255, 95, 95);
+const BG: Color32 = Color32::from_rgb(14, 16, 20);
+const BAR: Color32 = Color32::from_rgb(18, 20, 25);
+const CARD: Color32 = Color32::from_rgb(23, 26, 32);
+const CARD_HOVER: Color32 = Color32::from_rgb(31, 35, 43);
+const BORDER: Color32 = Color32::from_rgb(38, 43, 53);
+const TEXT: Color32 = Color32::from_rgb(232, 234, 240);
+const MUTED: Color32 = Color32::from_rgb(140, 148, 166);
+const ACCENT: Color32 = Color32::from_rgb(242, 140, 56);
+const ACCENT_HOT: Color32 = Color32::from_rgb(246, 160, 92);
+const GOOD: Color32 = Color32::from_rgb(76, 195, 138);
+const BAD: Color32 = Color32::from_rgb(229, 83, 75);
+
+fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semibold".into()))
+}
+fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
+}
+fn rt_semibold(t: impl Into<String>, size: f32) -> RichText {
+    RichText::new(t).font(semibold(size))
+}
+fn rt_bold(t: impl Into<String>, size: f32) -> RichText {
+    RichText::new(t).font(bold(size))
+}
+/// Small all-caps section label.
+fn eyebrow(t: &str) -> RichText {
+    RichText::new(t.to_uppercase()).font(semibold(11.0)).color(MUTED)
+}
 
 /// Mods offered as one-click toggles (Modrinth slugs).
 const RECOMMENDED: &[(&str, &str, &str)] = &[
@@ -46,6 +63,7 @@ const RECOMMENDED: &[(&str, &str, &str)] = &[
 enum Page {
     Home,
     Mods,
+    Worlds,
     Settings,
     Accounts,
     Log,
@@ -97,6 +115,8 @@ struct App {
     total_mb: Option<u64>,
     worlds: Vec<WorldInfo>,
     new_world: Option<WorldInfo>,
+    bg: Option<egui::TextureHandle>,
+    logo: Option<egui::TextureHandle>,
 }
 
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
@@ -134,11 +154,13 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         total_mb: sysinfo::total_memory_mb(),
         worlds: vec![],
         new_world: None,
+        bg: None,
+        logo: None,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1000.0, 640.0])
-            .with_min_inner_size([820.0, 540.0])
+            .with_inner_size([1180.0, 720.0])
+            .with_min_inner_size([960.0, 600.0])
             .with_title("GargClient")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
@@ -152,6 +174,8 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
             let mut app = app;
+            app.bg = load_texture(&cc.egui_ctx, "bg", include_bytes!("../assets/bg.jpg"));
+            app.logo = load_texture(&cc.egui_ctx, "logo", include_bytes!("../assets/icon.png"));
             app.worlds = server::list_worlds(&app.paths);
             if !app.cfg.update_repo.trim().is_empty() {
                 let install = app.cfg.auto_update;
@@ -163,19 +187,48 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
     .map_err(|e| anyhow::anyhow!("window error: {e}"))
 }
 
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let add = |fonts: &mut egui::FontDefinitions, name: &str, bytes: &'static [u8]| {
+        fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
+    };
+    add(&mut fonts, "inter", include_bytes!("../assets/fonts/Inter-Regular.otf"));
+    add(&mut fonts, "inter-medium", include_bytes!("../assets/fonts/Inter-Medium.otf"));
+    add(&mut fonts, "inter-semibold", include_bytes!("../assets/fonts/Inter-SemiBold.otf"));
+    add(&mut fonts, "inter-bold", include_bytes!("../assets/fonts/Inter-Bold.otf"));
+    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut body = vec!["inter".to_string()];
+    body.extend(fallback.iter().cloned());
+    fonts.families.insert(FontFamily::Proportional, body);
+    for (fam, file) in [("medium", "inter-medium"), ("semibold", "inter-semibold"), ("bold", "inter-bold")] {
+        let mut v = vec![file.to_string()];
+        v.extend(fallback.iter().cloned());
+        fonts.families.insert(FontFamily::Name(fam.into()), v);
+    }
+    ctx.set_fonts(fonts);
+}
+
+fn load_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
+}
+
 fn apply_theme(ctx: &egui::Context) {
+    install_fonts(ctx);
     let mut style = (*ctx.global_style()).clone();
     use egui::{FontFamily::Proportional, TextStyle};
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(26.0, Proportional)),
-        (TextStyle::Body, FontId::new(14.5, Proportional)),
-        (TextStyle::Button, FontId::new(14.5, Proportional)),
+        (TextStyle::Heading, FontId::new(24.0, FontFamily::Name("bold".into()))),
+        (TextStyle::Body, FontId::new(14.0, Proportional)),
+        (TextStyle::Button, FontId::new(13.5, FontFamily::Name("medium".into()))),
         (TextStyle::Small, FontId::new(11.5, Proportional)),
         (TextStyle::Monospace, FontId::new(12.5, egui::FontFamily::Monospace)),
     ]
     .into();
     style.spacing.item_spacing = Vec2::new(10.0, 10.0);
-    style.spacing.button_padding = Vec2::new(14.0, 8.0);
+    style.spacing.button_padding = Vec2::new(14.0, 7.0);
     style.spacing.slider_width = 260.0;
     style.spacing.interact_size.y = 30.0;
 
@@ -183,13 +236,13 @@ fn apply_theme(ctx: &egui::Context) {
     *v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = CARD;
-    v.extreme_bg_color = Color32::from_rgb(14, 15, 23);
+    v.extreme_bg_color = Color32::from_rgb(12, 13, 17);
     v.faint_bg_color = CARD;
     v.hyperlink_color = ACCENT_HOT;
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.55);
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
     v.selection.stroke = Stroke::new(1.0, TEXT);
     v.override_text_color = Some(TEXT);
-    let r = CornerRadius::same(10);
+    let r = CornerRadius::same(8);
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -201,11 +254,11 @@ fn apply_theme(ctx: &egui::Context) {
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.weak_bg_fill = CARD_HOVER;
-    v.widgets.inactive.bg_fill = Color32::from_rgb(44, 48, 68);
+    v.widgets.inactive.bg_fill = Color32::from_rgb(48, 54, 66);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 44, 64);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 45, 56);
     v.widgets.hovered.bg_fill = ACCENT_HOT;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.7));
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(60, 67, 82));
     v.widgets.active.weak_bg_fill = ACCENT;
     v.widgets.active.bg_fill = ACCENT;
     ctx.set_global_style(style);
@@ -217,7 +270,7 @@ fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(CARD)
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(18))
 }
 
@@ -238,70 +291,134 @@ fn gradient_rect(p: &egui::Painter, r: Rect, tl: Color32, tr: Color32, bl: Color
     p.add(egui::Shape::mesh(m));
 }
 
-/// A rounded rectangle filled with a four-corner gradient (fan-triangulated, so corners stay round).
-fn gradient_rounded(p: &egui::Painter, r: Rect, radius: f32, tl: Color32, tr: Color32, bl: Color32, br: Color32) {
-    let radius = radius.min(r.width() / 2.0).min(r.height() / 2.0);
-    let color_at = |pos: Pos2| {
-        let tx = ((pos.x - r.left()) / r.width()).clamp(0.0, 1.0);
-        let ty = ((pos.y - r.top()) / r.height()).clamp(0.0, 1.0);
-        lerp_color(lerp_color(tl, tr, tx), lerp_color(bl, br, tx), ty)
-    };
-    let corners = [
-        (Pos2::new(r.right() - radius, r.bottom() - radius), 0.0f32),
-        (Pos2::new(r.left() + radius, r.bottom() - radius), 90.0),
-        (Pos2::new(r.left() + radius, r.top() + radius), 180.0),
-        (Pos2::new(r.right() - radius, r.top() + radius), 270.0),
-    ];
-    let mut m = egui::Mesh::default();
-    let c = r.center();
-    m.colored_vertex(c, color_at(c));
-    const STEPS: usize = 10;
-    for (center, start) in corners {
-        for i in 0..=STEPS {
-            let a = (start + 90.0 * i as f32 / STEPS as f32).to_radians();
-            let pt = Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
-            m.colored_vertex(pt, color_at(pt));
-        }
-    }
-    let n = m.vertices.len() as u32;
-    for i in 1..n {
-        let j = if i + 1 < n { i + 1 } else { 1 };
-        m.add_triangle(0, i, j);
-    }
-    p.add(egui::Shape::mesh(m));
-}
-
-/// A wide gradient button. Returns true when clicked.
+/// The main launch button: solid accent, a play icon and a label.
 fn big_button(ui: &mut egui::Ui, label: &str, size: Vec2, enabled: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
     let hover = enabled && resp.hovered();
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let rect = if pressed { rect.shrink(1.5) } else { rect };
-    if enabled {
-        // soft glow
-        for i in 1..=4 {
-            let g = rect.expand(i as f32 * 3.0);
-            p.rect_filled(g, CornerRadius::same(14 + i * 3), ACCENT.gamma_multiply(if hover { 0.07 } else { 0.04 }));
-        }
-        let (a, b) = if hover { (ACCENT_HOT, ACCENT_2) } else { (ACCENT, lerp_color(ACCENT, ACCENT_2, 0.75)) };
-        // clip the gradient mesh into a rounded shape by drawing it slightly inset under a rounded fill
-        gradient_rounded(p, rect, 14.0, a, b, a, b);
+    let fill = if !enabled {
+        Color32::from_rgb(52, 56, 66)
+    } else if pressed {
+        Color32::from_rgb(222, 122, 42)
+    } else if hover {
+        ACCENT_HOT
     } else {
-        p.rect_filled(rect, CornerRadius::same(14), Color32::from_rgb(48, 50, 66));
+        ACCENT
+    };
+    p.rect_filled(rect, CornerRadius::same(8), fill);
+    let fg = if enabled { Color32::from_rgb(20, 14, 8) } else { MUTED };
+    let galley = p.layout_no_wrap(label.to_string(), bold(17.0), fg);
+    let icon_w = 14.0;
+    let total = icon_w + 10.0 + galley.size().x;
+    let x0 = rect.center().x - total / 2.0;
+    let is_stop = label == "STOP";
+    let ic = Rect::from_center_size(Pos2::new(x0 + icon_w / 2.0, rect.center().y), Vec2::splat(icon_w));
+    if is_stop {
+        p.rect_filled(ic.shrink(1.0), CornerRadius::same(2), fg);
+    } else {
+        icon(p, Icon::Play, ic, fg);
     }
-    p.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(22.0),
-        if enabled { Color32::WHITE } else { MUTED },
-    );
+    p.galley(Pos2::new(x0 + icon_w + 10.0, rect.center().y - galley.size().y / 2.0), galley, fg);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     } else {
         false
     }
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Play,
+    Home,
+    Cube,
+    Globe,
+    Gear,
+    Terminal,
+    Chevron,
+}
+
+/// Simple line icons drawn with the painter (no emoji, no icon font).
+fn icon(p: &egui::Painter, kind: Icon, r: Rect, color: Color32) {
+    let st = Stroke::new(1.6, color);
+    let c = r.center();
+    let w = r.width();
+    let at = |x: f32, y: f32| Pos2::new(r.left() + x * w, r.top() + y * w);
+    match kind {
+        Icon::Play => {
+            p.add(egui::Shape::convex_polygon(vec![at(0.18, 0.08), at(0.92, 0.5), at(0.18, 0.92)], color, Stroke::NONE));
+        }
+        Icon::Home => {
+            p.line_segment([at(0.1, 0.5), at(0.5, 0.12)], st);
+            p.line_segment([at(0.5, 0.12), at(0.9, 0.5)], st);
+            p.rect_stroke(Rect::from_min_max(at(0.22, 0.45), at(0.78, 0.9)), CornerRadius::same(1), st, egui::StrokeKind::Middle);
+        }
+        Icon::Cube => {
+            let top = [at(0.5, 0.08), at(0.9, 0.28), at(0.5, 0.48), at(0.1, 0.28)];
+            p.add(egui::Shape::closed_line(top.to_vec(), st));
+            p.line_segment([at(0.1, 0.28), at(0.1, 0.72)], st);
+            p.line_segment([at(0.9, 0.28), at(0.9, 0.72)], st);
+            p.line_segment([at(0.5, 0.48), at(0.5, 0.92)], st);
+            p.line_segment([at(0.1, 0.72), at(0.5, 0.92)], st);
+            p.line_segment([at(0.9, 0.72), at(0.5, 0.92)], st);
+        }
+        Icon::Globe => {
+            p.circle_stroke(c, w * 0.42, st);
+            p.line_segment([at(0.08, 0.5), at(0.92, 0.5)], st);
+            let e = egui::Shape::ellipse_stroke(c, Vec2::new(w * 0.18, w * 0.42), st);
+            p.add(e);
+        }
+        Icon::Gear => {
+            p.circle_stroke(c, w * 0.17, st);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                let d = Vec2::new(a.cos(), a.sin());
+                p.line_segment([c + d * w * 0.3, c + d * w * 0.44], Stroke::new(2.2, color));
+            }
+            p.circle_stroke(c, w * 0.31, st);
+        }
+        Icon::Terminal => {
+            p.rect_stroke(Rect::from_min_max(at(0.06, 0.14), at(0.94, 0.86)), CornerRadius::same(2), st, egui::StrokeKind::Middle);
+            p.line_segment([at(0.24, 0.38), at(0.4, 0.5)], st);
+            p.line_segment([at(0.4, 0.5), at(0.24, 0.62)], st);
+            p.line_segment([at(0.48, 0.64), at(0.72, 0.64)], st);
+        }
+        Icon::Chevron => {
+            p.line_segment([at(0.25, 0.38), at(0.5, 0.62)], st);
+            p.line_segment([at(0.5, 0.62), at(0.75, 0.38)], st);
+        }
+    }
+}
+
+/// Segmented control. Returns the index clicked this frame.
+fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize, width: f32, enabled: bool) -> Option<usize> {
+    let h = 34.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(12, 13, 17));
+    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+    let seg_w = (width - 6.0) / options.len() as f32;
+    let mut clicked = None;
+    for (i, label) in options.iter().enumerate() {
+        let r = Rect::from_min_size(Pos2::new(rect.left() + 3.0 + i as f32 * seg_w, rect.top() + 3.0), Vec2::new(seg_w, h - 6.0));
+        let resp = ui.interact(r, ui.scope_id().with(("seg", label)), if enabled { Sense::click() } else { Sense::hover() });
+        let on = i == selected;
+        if on {
+            ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(44, 49, 60));
+        } else if resp.hovered() && enabled {
+            ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(28, 31, 38));
+        }
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            if on { semibold(13.0) } else { FontId::proportional(13.0) },
+            if on { TEXT } else { MUTED },
+        );
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
 }
 
 /// iOS-style switch.
@@ -321,9 +438,9 @@ fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 }
 
 fn progress_bar(ui: &mut egui::Ui, frac: Option<f32>, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(3), Color32::from_rgb(40, 43, 60));
+    p.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(40, 44, 54));
     let frac = match frac {
         Some(f) => f.clamp(0.0, 1.0),
         None => {
@@ -334,29 +451,30 @@ fn progress_bar(ui: &mut egui::Ui, frac: Option<f32>, width: f32) {
                 Vec2::new(rect.width() * 0.3, rect.height()),
             )
             .intersect(rect);
-            p.rect_filled(seg, CornerRadius::same(3), ACCENT);
+            p.rect_filled(seg, CornerRadius::same(2), ACCENT);
             ui.ctx().request_repaint();
             return;
         }
     };
     let fill = Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
-    gradient_rect(p, fill, ACCENT, ACCENT_2, ACCENT, ACCENT_2);
+    p.rect_filled(fill, CornerRadius::same(3), ACCENT);
 }
 
 fn avatar(ui: &mut egui::Ui, name: &str, radius: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(radius * 2.0), Sense::hover());
     let hue = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 360;
-    let color: Color32 = egui::ecolor::Hsva::new(hue as f32 / 360.0, 0.55, 0.75, 1.0).into();
+    let color: Color32 = egui::ecolor::Hsva::new(hue as f32 / 360.0, 0.35, 0.55, 1.0).into();
     let p = ui.painter();
-    p.circle_filled(rect.center(), radius, color);
+    p.rect_filled(rect, CornerRadius::same(6), color);
     let initial = name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
-    p.text(rect.center(), Align2::CENTER_CENTER, initial, FontId::proportional(radius), Color32::WHITE);
+    p.text(rect.center(), Align2::CENTER_CENTER, initial, bold(radius), Color32::WHITE);
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).size(26.0).strong());
+    ui.label(rt_bold(title, 26.0));
+    ui.add_space(-4.0);
     ui.label(RichText::new(subtitle).color(MUTED));
-    ui.add_space(8.0);
+    ui.add_space(12.0);
 }
 
 // ---------- app ----------
@@ -429,6 +547,28 @@ impl App {
                 updater::restart();
             }
         }
+    }
+
+    /// Run a background job (no game launch) and report its result in the status line.
+    fn run_task(
+        &mut self,
+        ctx: &egui::Context,
+        what: &'static str,
+        job: impl FnOnce(&Paths, &Reporter) -> anyhow::Result<String> + Send + 'static,
+    ) {
+        let (tx, rx) = channel();
+        let report = self.reporter(ctx, tx.clone());
+        let paths = self.paths.clone();
+        let ctx2 = ctx.clone();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.error = None;
+        self.stage = format!("{what}…");
+        std::thread::spawn(move || {
+            let res = job(&paths, &report).map_err(|e| format!("{what}: {e:#}"));
+            let _ = tx.send(Msg::Finished(res));
+            ctx2.request_repaint();
+        });
     }
 
     fn start_login(&mut self, ctx: &egui::Context) {
@@ -559,96 +699,76 @@ impl App {
         }
     }
 
-    // ---------- sidebar ----------
+    // ---------- top bar ----------
 
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(22.0);
-        // Wordmark
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-            let p = ui.painter();
-            gradient_rect(p, rect, ACCENT, ACCENT_2, ACCENT_2, ACCENT);
-            p.rect_stroke(rect, CornerRadius::same(0), Stroke::new(3.0, SIDEBAR), egui::StrokeKind::Inside);
-            p.text(rect.center(), Align2::CENTER_CENTER, "G", FontId::proportional(22.0), Color32::WHITE);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("GARG").size(19.0).strong().color(TEXT));
-                ui.label(RichText::new("CLIENT").size(11.0).strong().color(ACCENT));
-            });
-        });
-        ui.add_space(26.0);
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let bar = ui.max_rect();
+        let p = ui.painter().clone();
+        p.rect_filled(bar, CornerRadius::ZERO, BAR);
+        p.line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, BORDER));
 
-        for (page, icon, label) in [
-            (Page::Home, "⌂", "Home"),
-            (Page::Mods, "⚙", "Mods"),
-            (Page::Settings, "☰", "Settings"),
-            (Page::Accounts, "☺", "Accounts"),
-            (Page::Log, "≡", "Log"),
+        // Logo + wordmark
+        let mut x = bar.left() + 20.0;
+        if let Some(logo) = &self.logo {
+            let r = Rect::from_min_size(Pos2::new(x, bar.center().y - 13.0), Vec2::splat(26.0));
+            p.image(logo.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            x += 36.0;
+        }
+        let g = p.layout_no_wrap("GARGCLIENT".into(), bold(15.0), TEXT);
+        p.galley(Pos2::new(x, bar.center().y - g.size().y / 2.0), g.clone(), TEXT);
+        x += g.size().x + 36.0;
+
+        // Tabs
+        for (page, ic, label) in [
+            (Page::Home, Icon::Home, "Home"),
+            (Page::Mods, Icon::Cube, "Mods"),
+            (Page::Worlds, Icon::Globe, "Worlds"),
+            (Page::Settings, Icon::Gear, "Settings"),
+            (Page::Log, Icon::Terminal, "Log"),
         ] {
-            let selected = self.page == page;
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
-            let p = ui.painter();
-            let inner = rect.shrink2(Vec2::new(12.0, 2.0));
-            if selected {
-                p.rect_filled(inner, CornerRadius::same(10), CARD_HOVER);
+            let g = p.layout_no_wrap(label.into(), semibold(13.5), TEXT);
+            let w = 16.0 + 8.0 + g.size().x + 24.0;
+            let r = Rect::from_min_size(Pos2::new(x, bar.top()), Vec2::new(w, bar.height()));
+            let resp = ui.interact(r, ui.scope_id().with(("tab", label)), Sense::click());
+            let on = self.page == page;
+            let col = if on || resp.hovered() { TEXT } else { MUTED };
+            icon(&p, ic, Rect::from_min_size(Pos2::new(x + 12.0, bar.center().y - 8.0), Vec2::splat(16.0)), col);
+            let g = p.layout_no_wrap(label.into(), semibold(13.5), col);
+            p.galley(Pos2::new(x + 36.0, bar.center().y - g.size().y / 2.0), g, col);
+            if on {
                 p.rect_filled(
-                    Rect::from_min_size(Pos2::new(inner.left(), inner.top() + 10.0), Vec2::new(3.0, inner.height() - 20.0)),
-                    CornerRadius::same(2),
+                    Rect::from_min_max(Pos2::new(x + 10.0, bar.bottom() - 2.0), Pos2::new(r.right() - 10.0, bar.bottom())),
+                    CornerRadius::same(1),
                     ACCENT,
                 );
-            } else if resp.hovered() {
-                p.rect_filled(inner, CornerRadius::same(10), CARD);
             }
-            let color = if selected { TEXT } else { MUTED };
-            p.text(
-                Pos2::new(inner.left() + 22.0, inner.center().y),
-                Align2::CENTER_CENTER,
-                icon,
-                FontId::proportional(16.0),
-                if selected { ACCENT } else { MUTED },
-            );
-            p.text(
-                Pos2::new(inner.left() + 42.0, inner.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                FontId::proportional(15.0),
-                color,
-            );
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.page = page;
             }
+            x = r.right();
         }
 
-        // Account card pinned to the bottom
-        let bottom = ui.max_rect().bottom();
-        let card_rect = Rect::from_min_max(
-            Pos2::new(ui.max_rect().left() + 12.0, bottom - 76.0),
-            Pos2::new(ui.max_rect().right() - 12.0, bottom - 14.0),
-        );
-        let resp = ui.interact(card_rect, ui.scope_id().with("acct_card"), Sense::click());
-        ui.painter().rect(
-            card_rect,
-            CornerRadius::same(12),
-            if resp.hovered() { CARD_HOVER } else { CARD },
-            Stroke::new(1.0, BORDER),
-            egui::StrokeKind::Inside,
-        );
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card_rect.shrink(10.0)));
-        child.horizontal_centered(|ui| match self.store.selected() {
-            Some(a) => {
-                let (name, kind) = (a.name.clone(), if a.offline { "Offline" } else { "Microsoft" });
-                avatar(ui, &name, 18.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(name).strong());
-                    ui.label(RichText::new(kind).size(11.5).color(MUTED));
-                });
-            }
-            None => {
-                ui.label(RichText::new("+  Add an account").color(ACCENT_HOT));
-            }
+        // Account chip on the right
+        let (name, kind) = match self.store.selected() {
+            Some(a) => (a.name.clone(), if a.offline { "Offline" } else { "Microsoft" }),
+            None => ("Add account".to_string(), "Not signed in"),
+        };
+        let chip = Rect::from_min_size(Pos2::new(bar.right() - 220.0, bar.center().y - 19.0), Vec2::new(204.0, 38.0));
+        let resp = ui.interact(chip, ui.scope_id().with("chip"), Sense::click());
+        if resp.hovered() || self.page == Page::Accounts {
+            p.rect_filled(chip, CornerRadius::same(8), CARD_HOVER);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(chip.shrink2(Vec2::new(8.0, 5.0))));
+        child.horizontal_centered(|ui| {
+            avatar(ui, &name, 14.0);
+            ui.add_space(2.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(rt_semibold(&name, 13.0).color(TEXT));
+                ui.label(RichText::new(kind).size(11.0).color(MUTED));
+            });
         });
+        icon(&p, Icon::Chevron, Rect::from_min_size(Pos2::new(chip.right() - 22.0, chip.center().y - 6.0), Vec2::splat(12.0)), MUTED);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.page = Page::Accounts;
         }
@@ -657,269 +777,230 @@ impl App {
     // ---------- pages ----------
 
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Hero banner
-        let width = ui.available_width();
-        let (hero, _) = ui.allocate_exact_size(Vec2::new(width, 300.0), Sense::hover());
-        {
-            let p = ui.painter().with_clip_rect(hero);
-            gradient_rounded(
-                &p,
-                hero,
-                18.0,
-                Color32::from_rgb(74, 30, 30),
-                Color32::from_rgb(30, 18, 46),
-                Color32::from_rgb(26, 20, 32),
-                Color32::from_rgb(16, 16, 26),
-            );
-            p.rect_stroke(hero, CornerRadius::same(18), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
-            // decorative rings
-            let c = Pos2::new(hero.right() - 150.0, hero.top() + 120.0);
-            for (r, a) in [(170.0, 0.05), (120.0, 0.08), (75.0, 0.12)] {
-                p.circle_stroke(c, r, Stroke::new(2.0, ACCENT.gamma_multiply(a)));
-            }
-            p.circle_filled(c, 38.0, ACCENT.gamma_multiply(0.18));
-            p.circle_filled(Pos2::new(c.x + 120.0, c.y - 80.0), 6.0, ACCENT_2.gamma_multiply(0.6));
-            p.circle_filled(Pos2::new(c.x - 140.0, c.y + 70.0), 4.0, ACCENT.gamma_multiply(0.7));
+        let area = ui.max_rect();
+        let p = ui.painter().with_clip_rect(area);
 
-            let left = hero.left() + 34.0;
-            p.text(
-                Pos2::new(left, hero.top() + 40.0),
-                Align2::LEFT_TOP,
-                "MINECRAFT ".to_string() + self.cfg.minecraft_version.trim(),
-                FontId::proportional(13.0),
-                ACCENT_HOT,
-            );
-            let (title, sub) = if self.cfg.is_rust() {
-                ("Garg Rust", "Experimental client written in Rust · chat · live world map · WASD")
-            } else {
-                ("Garg Normal", "Real Minecraft + PvP HUD · Keystrokes · CPS · Toggle sprint · Zoom")
-            };
-            p.text(Pos2::new(left, hero.top() + 62.0), Align2::LEFT_TOP, title, FontId::proportional(46.0), TEXT);
-            p.text(Pos2::new(left, hero.top() + 118.0), Align2::LEFT_TOP, sub, FontId::proportional(15.0), MUTED);
+        // Background art, cropped to fill ("cover")
+        if let Some(bg) = &self.bg {
+            let [tw, th] = bg.resolution();
+            let (tw, th) = (tw as f32, th as f32);
+            let scale = (area.width() / tw).max(area.height() / th);
+            let (vw, vh) = (area.width() / scale / tw, area.height() / scale / th);
+            let uv = Rect::from_min_max(Pos2::new((1.0 - vw) / 2.0, (1.0 - vh) * 0.35), Pos2::new((1.0 + vw) / 2.0, (1.0 - vh) * 0.35 + vh));
+            p.image(bg.id(), area, uv, Color32::WHITE);
+        } else {
+            p.rect_filled(area, CornerRadius::ZERO, BG);
         }
+        // Darken the left side and the bottom so text stays readable.
+        let shade = |a: u8| Color32::from_rgba_unmultiplied(14, 16, 20, a);
+        let left = Rect::from_min_max(area.min, Pos2::new(area.left() + area.width() * 0.62, area.bottom()));
+        gradient_rect(&p, left, shade(235), shade(0), shade(235), shade(0));
+        let bottom = Rect::from_min_max(Pos2::new(area.left(), area.bottom() - area.height() * 0.4), area.max);
+        gradient_rect(&p, bottom, shade(0), shade(0), shade(230), shade(230));
 
-        // Edition switch in the top-right corner of the hero
-        let sw = Rect::from_min_size(Pos2::new(hero.right() - 300.0, hero.top() + 30.0), Vec2::new(270.0, 38.0));
-        {
-            let p = ui.painter();
-            p.rect_filled(sw, CornerRadius::same(19), Color32::from_rgba_unmultiplied(10, 10, 16, 200));
-            p.rect_stroke(sw, CornerRadius::same(19), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
-        }
-        for (i, (key, label)) in [("normal", "Garg Normal"), ("rust", "Garg Rust")].into_iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(sw.left() + 4.0 + i as f32 * 131.0, sw.top() + 4.0), Vec2::new(131.0, 30.0));
-            let resp = ui.interact(r, ui.scope_id().with(("edition", key)), Sense::click());
-            let on = self.cfg.edition == key;
-            if on {
-                gradient_rounded(ui.painter(), r, 15.0, ACCENT, ACCENT_2, ACCENT, ACCENT_2);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(15), CARD_HOVER);
-            }
-            ui.painter().text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(14.0),
-                if on { Color32::WHITE } else { MUTED },
-            );
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !self.busy {
-                self.cfg.edition = key.into();
-                self.dirty = true;
-            }
-        }
+        let pad = 48.0;
+        let rust = self.cfg.is_rust();
 
-        // Play button + status, placed over the bottom of the hero
-        let play_rect = Rect::from_min_size(Pos2::new(hero.left() + 34.0, hero.bottom() - 100.0), Vec2::new(width - 68.0, 76.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(play_rect));
-        child.horizontal(|ui| {
-            if self.running {
-                if big_button(ui, "STOP", Vec2::new(240.0, 58.0), true) {
-                    self.stop.store(true, Ordering::Relaxed);
-                }
-            } else {
-                let label = if self.busy { "LAUNCHING…" } else { "PLAY" };
-                if big_button(ui, label, Vec2::new(240.0, 58.0), !self.busy) {
-                    self.start_play(ctx, true);
-                }
-            }
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                ui.add_space(6.0);
-                ui.label(RichText::new(&self.stage).strong());
-                let w = (ui.available_width() - 10.0).clamp(120.0, 420.0);
-                if self.busy {
-                    let frac = self.progress.and_then(|(d, t)| (t > 0).then(|| d as f32 / t as f32));
-                    progress_bar(ui, frac, w);
-                    if let Some((d, t)) = self.progress {
-                        ui.label(RichText::new(format!("{d} / {t} files")).size(11.5).color(MUTED));
-                    }
-                } else {
-                    let who = self.store.selected().map(|a| a.name.clone()).unwrap_or_else(|| "no account".into());
-                    let line = if self.cfg.is_rust() && self.cfg.rust_mode == "singleplayer" {
-                        let w = if self.cfg.selected_world.is_empty() {
-                            "no world selected".to_string()
-                        } else {
-                            format!("world: {}", self.cfg.selected_world)
-                        };
-                        format!("{who} · Singleplayer · {w}")
-                    } else if self.cfg.is_rust() {
-                        let server = if self.cfg.server_address.trim().is_empty() {
-                            "no server set".to_string()
-                        } else {
-                            self.cfg.server_address.trim().to_string()
-                        };
-                        format!("{who} · {server}")
-                    } else {
-                        format!("Fabric {} · {} · {} MB RAM", self.cfg.fabric_loader, who, self.cfg.memory_mb)
-                    };
-                    ui.label(RichText::new(line).size(12.0).color(MUTED));
-                }
-            });
-        });
-
-        ui.add_space(16.0);
-
-        if self.cfg.is_rust() {
-            self.rust_card(ui);
-            ui.add_space(14.0);
-        }
-
-        if !self.cfg.is_rust() {
-        // Info cards
-        let mods = 1 + self.cfg.modrinth_mods.len() + self.cfg.local_mods.len();
-        let hud_ok = self.cfg.local_mods.iter().any(|p| p.to_string_lossy().contains("gargclient"));
-        let cards: [(&str, String, &str, Page); 3] = [
-            ("MODS", format!("{mods} active"), "Manage", Page::Mods),
+        // ---- Left: title + launch panel
+        let left_col = Rect::from_min_max(
+            Pos2::new(area.left() + pad, area.top() + pad),
+            Pos2::new(area.left() + pad + 460.0, area.bottom() - pad),
+        );
+        let mut ui_left = ui.new_child(egui::UiBuilder::new().max_rect(left_col));
+        ui_left.spacing_mut().item_spacing.y = 6.0;
+        let (eyebrow_text, title, desc) = if rust {
             (
-                "HUD MOD",
-                if hud_ok { "Installed".into() } else { "Not added".into() },
-                if hud_ok { "View" } else { "Add jar" },
-                Page::Mods,
-            ),
-            ("MEMORY", format!("{:.1} GB", self.cfg.memory_mb as f32 / 1024.0), "Change", Page::Settings),
-        ];
-        let gap = 14.0;
-        let cw = (width - gap * 2.0) / 3.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (title, value, action, page) in cards {
-                ui.allocate_ui(Vec2::new(cw, 100.0), |ui| {
-                    card().show(ui, |ui| {
-                        ui.set_width(cw - 38.0);
-                        ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.label(RichText::new(title).size(11.0).strong().color(MUTED));
-                        let col = if value == "Not added" { BAD } else { TEXT };
-                        ui.label(RichText::new(value).size(20.0).strong().color(col));
-                        if ui.link(RichText::new(format!("{action} →")).color(ACCENT_HOT)).clicked() {
-                            self.page = page;
-                        }
-                        });
-                    });
-                });
-            }
-        });
+                "Minecraft 26.3 · powered by Horizon",
+                "Garg Rust",
+                "Minecraft rewritten from scratch in Rust, with no Java. Play your own worlds or join a server.",
+            )
+        } else {
+            (
+                "Minecraft 26.1.2 · Fabric",
+                "Garg Normal",
+                "The real game with the GargClient HUD, Sodium and your mods. The one to play with.",
+            )
+        };
+        ui_left.label(RichText::new(eyebrow_text.to_uppercase()).font(semibold(12.0)).color(ACCENT));
+        ui_left.label(rt_bold(title, 46.0).color(TEXT));
+        ui_left.add(egui::Label::new(RichText::new(desc).size(15.0).color(Color32::from_rgb(196, 201, 214))).wrap());
 
-        }
-        ui.add_space(14.0);
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new("IN-GAME CONTROLS").size(11.0).strong().color(MUTED));
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                let keys: &[(&str, &str)] = if self.cfg.is_rust() {
-                    &[("WASD", "Walk"), ("Space", "Jump"), ("Q / E", "Turn"), ("Enter", "Chat")]
-                } else {
-                    &[("Right Shift", "HUD editor"), ("C", "Zoom (hold)"), ("V", "Toggle sprint")]
-                };
-                for &(key, what) in keys {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(40, 43, 62))
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(9, 4))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(key).strong().monospace());
-                        });
-                    ui.label(RichText::new(what).color(MUTED));
-                    ui.add_space(18.0);
-                }
-            });
-        });
-        self.news_card(ui);
-    }
-
-    fn news_card(&mut self, ui: &mut egui::Ui) {
-        let Some((title, notes)) = self.news.clone() else { return };
-        ui.add_space(14.0);
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new("WHAT'S NEW").size(11.0).strong().color(MUTED));
-            ui.label(RichText::new(&title).size(18.0).strong());
-            let notes = notes.trim();
-            if notes.is_empty() {
-                ui.label(RichText::new("No release notes.").color(MUTED));
-            } else {
-                for line in notes.lines().take(12) {
-                    let line = line.trim_start_matches(['#', '*', '-', ' ']).trim();
-                    if !line.is_empty() {
-                        ui.label(RichText::new(format!("• {line}")).color(Color32::from_rgb(200, 204, 222)));
-                    }
-                }
-            }
-        });
-    }
-
-    fn rust_card(&mut self, ui: &mut egui::Ui) {
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("GARG RUST").size(11.0).strong().color(MUTED));
-                ui.add_space(10.0);
-                for (key, label) in [("server", "Server"), ("singleplayer", "Singleplayer")] {
-                    let on = self.cfg.rust_mode == key;
-                    let b = egui::Button::new(RichText::new(label).color(if on { Color32::WHITE } else { MUTED }))
-                        .fill(if on { ACCENT } else { CARD_HOVER });
-                    if ui.add_enabled(!self.busy, b).clicked() {
-                        self.cfg.rust_mode = key.into();
-                        self.dirty = true;
-                    }
-                }
-            });
-            ui.add_space(4.0);
-
-            if self.cfg.rust_mode != "singleplayer" {
-                ui.horizontal(|ui| {
-                    self.dirty |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.cfg.server_address)
-                                .hint_text("e.g. Domuzarg.exaroton.me")
-                                .desired_width(320.0),
-                        )
-                        .changed();
-                    ui.label(
-                        RichText::new("Offline accounts only work on servers with online-mode off.")
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                });
-                return;
-            }
-
-            // --- Singleplayer ---
-            if !self.cfg.eula_accepted {
-                ui.label("Singleplayer runs Mojang's official Minecraft server on your PC for your world.");
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("To run it you must agree to the");
-                    ui.hyperlink_to("Minecraft EULA", server::EULA_URL);
-                    ui.label(".");
-                });
-                if ui.button("I have read and agree to the Minecraft EULA").clicked() {
-                    self.cfg.eula_accepted = true;
+        // Launch panel, pinned to the bottom-left
+        let panel_h = if rust { 262.0 } else { 222.0 };
+        let panel = Rect::from_min_size(Pos2::new(left_col.left(), left_col.bottom() - panel_h), Vec2::new(440.0, panel_h));
+        let mut ui_panel = ui.new_child(egui::UiBuilder::new().max_rect(panel));
+        egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(20, 23, 29, 240))
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(18))
+            .show(&mut ui_panel, |ui| {
+                ui.set_width(404.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
+                let ed = if rust { 1 } else { 0 };
+                if let Some(i) = segmented(ui, &["Garg Normal", "Garg Rust"], ed, 404.0, !self.busy) {
+                    self.cfg.edition = if i == 1 { "rust".into() } else { "normal".into() };
                     self.dirty = true;
                 }
-                return;
-            }
+                if rust {
+                    let m = if self.cfg.rust_mode == "singleplayer" { 1 } else { 0 };
+                    ui.horizontal(|ui| {
+                        if let Some(i) = segmented(ui, &["Server", "Singleplayer"], m, 200.0, !self.busy) {
+                            self.cfg.rust_mode = if i == 1 { "singleplayer".into() } else { "server".into() };
+                            self.dirty = true;
+                        }
+                        if self.cfg.rust_mode == "singleplayer" {
+                            let current = if self.cfg.selected_world.is_empty() {
+                                "Choose a world".to_string()
+                            } else {
+                                self.cfg.selected_world.clone()
+                            };
+                            ui.add_enabled_ui(!self.busy, |ui| {
+                                egui::ComboBox::from_id_salt("world_pick").width(160.0).selected_text(current).show_ui(ui, |ui| {
+                                    for w in &self.worlds {
+                                        if ui.selectable_label(self.cfg.selected_world == w.name, &w.name).clicked() {
+                                            self.cfg.selected_world = w.name.clone();
+                                            self.dirty = true;
+                                        }
+                                    }
+                                    if ui.selectable_label(false, "+ New world…").clicked() {
+                                        self.page = Page::Worlds;
+                                    }
+                                });
+                            });
+                        } else {
+                            self.dirty |= ui
+                                .add_enabled(
+                                    !self.busy,
+                                    egui::TextEdit::singleline(&mut self.cfg.server_address)
+                                        .hint_text("server address")
+                                        .desired_width(180.0),
+                                )
+                                .changed();
+                        }
+                    });
+                } else {
+                    let mods = 1 + self.cfg.modrinth_mods.len() + self.cfg.local_mods.len();
+                    let hud = if self.cfg.local_mods.iter().any(|p| p.to_string_lossy().contains("gargclient"))
+                        || !self.cfg.update_repo.trim().is_empty()
+                    {
+                        "HUD ready"
+                    } else {
+                        "HUD mod not added"
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "Fabric {}   ·   {mods} mods   ·   {:.1} GB RAM   ·   {hud}",
+                            if self.cfg.fabric_loader.is_empty() { "latest" } else { &self.cfg.fabric_loader },
+                            self.cfg.memory_mb as f32 / 1024.0
+                        ))
+                        .size(12.5)
+                        .color(MUTED),
+                    );
+                }
 
+                if self.running {
+                    if big_button(ui, "STOP", Vec2::new(404.0, 50.0), true) {
+                        self.stop.store(true, Ordering::Relaxed);
+                    }
+                } else {
+                    let label = if self.busy { "LAUNCHING" } else { "LAUNCH" };
+                    if big_button(ui, label, Vec2::new(404.0, 50.0), !self.busy) {
+                        self.start_play(ctx, true);
+                    }
+                }
+
+                // Status line
+                let who = self.store.selected().map(|a| a.name.clone()).unwrap_or_else(|| "no account".into());
+                if self.busy && !self.running {
+                    let frac = self.progress.and_then(|(d, t)| (t > 0).then(|| d as f32 / t as f32));
+                    progress_bar(ui, frac, 404.0);
+                    let extra = self.progress.map(|(d, t)| format!("   {d}/{t}")).unwrap_or_default();
+                    ui.label(RichText::new(format!("{}{extra}", self.stage)).size(12.5).color(MUTED));
+                } else {
+                    ui.horizontal(|ui| {
+                        let dot = if self.running { GOOD } else { Color32::from_rgb(90, 98, 114) };
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.5, dot);
+                        ui.label(RichText::new(format!("{}   ·   {who}", self.stage)).size(12.5).color(MUTED));
+                    });
+                }
+            });
+
+        // ---- Right: news column
+        let right_col = Rect::from_min_max(
+            Pos2::new(area.right() - pad - 320.0, area.top() + pad),
+            Pos2::new(area.right() - pad, area.bottom() - pad),
+        );
+        if right_col.left() > panel.right() + 24.0 {
+            let mut ui_right = ui.new_child(egui::UiBuilder::new().max_rect(right_col));
+            self.news_column(&mut ui_right);
+        }
+    }
+
+    fn tile(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+        egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(20, 23, 29, 225))
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui);
+            });
+    }
+
+    fn news_column(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 10.0;
+        ui.label(eyebrow("News"));
+        let (title, notes) = self.news.clone().unwrap_or_else(|| {
+            (
+                format!("GargClient {}", updater::CURRENT),
+                "Set your GitHub repo in Settings to get updates and release notes here.".into(),
+            )
+        });
+        Self::tile(ui, |ui| {
+            ui.label(RichText::new("WHAT'S NEW").font(semibold(11.0)).color(ACCENT));
+            ui.label(rt_semibold(&title, 16.0).color(TEXT));
+            let mut shown = 0;
+            for line in notes.lines() {
+                let line = line.trim_start_matches(['#', '*', '-', ' ']).trim();
+                if line.is_empty() {
+                    continue;
+                }
+                ui.add(egui::Label::new(RichText::new(line).size(13.0).color(Color32::from_rgb(190, 196, 210))).wrap());
+                shown += 1;
+                if shown == 6 {
+                    break;
+                }
+            }
+        });
+        let keys: &[(&str, &str)] = if self.cfg.is_rust() {
+            &[("First launch", "Installs Horizon + game files"), ("Sign in", "Microsoft account that owns Minecraft"), ("Worlds tab", "Create singleplayer worlds")]
+        } else {
+            &[("Right Shift", "HUD editor"), ("C", "Zoom"), ("V", "Toggle sprint")]
+        };
+        Self::tile(ui, |ui| {
+            ui.label(RichText::new("CONTROLS").font(semibold(11.0)).color(MUTED));
+            for (k, what) in keys {
+                ui.horizontal(|ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(36, 40, 50))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(*k).font(semibold(12.0)).color(TEXT));
+                        });
+                    ui.label(RichText::new(*what).size(13.0).color(MUTED));
+                });
+            }
+        });
+    }
+
+    fn worlds_page(&mut self, ui: &mut egui::Ui) {
+        section_title(ui, "Worlds", "Singleplayer worlds for Garg Rust. Horizon creates and runs them on your PC, entirely in Rust.");
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             if self.worlds.is_empty() && self.new_world.is_none() {
                 ui.label(RichText::new("No worlds yet.").color(MUTED));
             }
@@ -937,9 +1018,9 @@ impl App {
                             let resp = ui.add(
                                 egui::Label::new(RichText::new(&w.name).strong()).sense(Sense::click()),
                             );
-                            let mut info = format!("{} · {}", w.gamemode, w.difficulty);
-                            if w.cheats {
-                                info.push_str(" · cheats");
+                            let mut info = w.gamemode.clone();
+                            if !w.seed.trim().is_empty() {
+                                info.push_str(&format!(" · seed {}", w.seed.trim()));
                             }
                             ui.label(RichText::new(info).size(12.0).color(MUTED));
                             if resp.clicked() && !self.busy {
@@ -997,20 +1078,10 @@ impl App {
                             ui.end_row();
                             ui.label("Game mode");
                             egui::ComboBox::from_id_salt("gm").selected_text(nw.gamemode.clone()).show_ui(ui, |ui| {
-                                for m in ["survival", "creative", "adventure"] {
+                                for m in ["survival", "creative"] {
                                     ui.selectable_value(&mut nw.gamemode, m.to_string(), m);
                                 }
                             });
-                            ui.end_row();
-                            ui.label("Difficulty");
-                            egui::ComboBox::from_id_salt("diff").selected_text(nw.difficulty.clone()).show_ui(ui, |ui| {
-                                for d in ["peaceful", "easy", "normal", "hard"] {
-                                    ui.selectable_value(&mut nw.difficulty, d.to_string(), d);
-                                }
-                            });
-                            ui.end_row();
-                            ui.label("Cheats (/commands)");
-                            switch(ui, &mut nw.cheats);
                             ui.end_row();
                         });
                         ui.horizontal(|ui| {
@@ -1042,7 +1113,7 @@ impl App {
                 });
             }
             ui.label(
-                RichText::new("The first start of a world takes a minute while it's generated. It saves when you close Garg Rust.")
+                RichText::new("The world is created the first time you play it, and saves when you close the game.")
                     .size(12.0)
                     .color(MUTED),
             );
@@ -1274,6 +1345,31 @@ impl App {
         ui.add_space(6.0);
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.label(eyebrow("Garg Rust (Horizon)"));
+            ui.add(egui::Label::new(
+                RichText::new(
+                    "Garg Rust runs Horizon, an independent open-source rewrite of Minecraft: Java Edition 26.3 in Rust \
+                     (LGPL-3.0, not made by GargClient or Mojang). GargClient downloads it from Horizon's official GitHub releases.",
+                )
+                .size(12.5)
+                .color(MUTED),
+            ).wrap());
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!self.busy, egui::Button::new("Sign in to Horizon")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.run_task(&ctx, "Horizon sign-in", |paths, report| crate::horizon::sign_in(paths, report));
+                }
+                if ui.add_enabled(!self.busy, egui::Button::new("Update Horizon")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.run_task(&ctx, "Horizon update", |paths, report| crate::horizon::update(paths, report));
+                }
+                ui.hyperlink_to(RichText::new("Horizon on GitHub").size(12.5), "https://github.com/horizon-rust/horizon");
+            });
+        });
+
+        ui.add_space(6.0);
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(RichText::new("ADVANCED").size(11.0).strong().color(MUTED));
             egui::Grid::new("adv").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label("Java");
@@ -1489,75 +1585,105 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
 
-        egui::Panel::left("nav")
-            .exact_size(220.0)
+        egui::Panel::top("top")
+            .exact_size(60.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(SIDEBAR))
-            .show(ui, |ui| self.sidebar(ui));
+            .frame(egui::Frame::new().fill(BAR))
+            .show(ui, |ui| self.top_bar(ui));
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::same(26)))
-            .show(ui, |ui| {
-                let banner = match &self.update {
-                    Update::Available(v) => Some(format!("GargClient {v} is available — see Settings → Updates")),
-                    Update::Installing(v) => Some(format!("Updating GargClient to {v}…")),
-                    Update::Installed(v) => Some(format!("Updated to {v} — restarting…")),
-                    _ => None,
-                };
-                if let Some(text) = banner {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(54, 30, 22))
-                        .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.6)))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(14, 10))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                if matches!(self.update, Update::Installing(_)) {
-                                    ui.spinner();
-                                } else {
-                                    ui.label(RichText::new("⬆").color(ACCENT_HOT));
-                                }
-                                ui.label(RichText::new(text).color(Color32::from_rgb(255, 220, 200)));
-                            });
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ui, |ui| {
+            if self.page == Page::Home {
+                self.home(ui, ctx);
+                // Notices float over the art at the top.
+                let r = ui.max_rect();
+                let notice_area = Rect::from_min_size(Pos2::new(r.left() + 48.0, r.top() + 16.0), Vec2::new((r.width() - 96.0).min(720.0), 200.0));
+                let mut nui = ui.new_child(egui::UiBuilder::new().max_rect(notice_area));
+                self.notices(&mut nui);
+            } else {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let w = ui.available_width().min(880.0);
+                    let side = ((ui.available_width() - w) / 2.0).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(side);
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            ui.add_space(32.0);
+                            self.notices(ui);
+                            match self.page {
+                                Page::Mods => self.mods_page(ui),
+                                Page::Worlds => self.worlds_page(ui),
+                                Page::Settings => self.settings_page(ui),
+                                Page::Accounts => self.accounts_page(ui, ctx),
+                                Page::Log => self.log_page(ui),
+                                Page::Home => {}
+                            }
+                            ui.add_space(32.0);
                         });
-                    ui.add_space(10.0);
-                }
-                if let Some(err) = self.error.clone() {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(60, 22, 26))
-                        .stroke(Stroke::new(1.0, BAD.gamma_multiply(0.6)))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(14, 10))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("⚠").color(BAD));
-                                ui.add(egui::Label::new(RichText::new(&err).color(Color32::from_rgb(255, 200, 200))).wrap());
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    if ui.small_button("✕").clicked() {
-                                        self.error = None;
-                                    }
-                                    if ui.small_button("Log").clicked() {
-                                        self.page = Page::Log;
-                                    }
-                                });
-                            });
-                        });
-                    ui.add_space(10.0);
-                }
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.page {
-                    Page::Home => self.home(ui, ctx),
-                    Page::Mods => self.mods_page(ui),
-                    Page::Settings => self.settings_page(ui),
-                    Page::Accounts => self.accounts_page(ui, ctx),
-                    Page::Log => self.log_page(ui),
+                    });
                 });
-            });
+            }
+        });
 
         if self.dirty && !self.busy {
             self.save();
+        }
+    }
+}
+
+impl App {
+    /// Update and error notices: flat bars with a colored edge.
+    fn notices(&mut self, ui: &mut egui::Ui) {
+        let update = match &self.update {
+            Update::Available(v) => Some(format!("GargClient {v} is available. Install it from Settings → Updates.")),
+            Update::Installing(v) => Some(format!("Updating GargClient to {v}…")),
+            Update::Installed(v) => Some(format!("Updated to {v}. Restarting…")),
+            _ => None,
+        };
+        let mut close = false;
+        let mut open_log = false;
+        let mut bar = |ui: &mut egui::Ui, edge: Color32, text: &str, actions: bool| {
+            let resp = egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(24, 27, 34, 245))
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin { left: 16, right: 10, top: 10, bottom: 10 })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(RichText::new(text).size(13.0).color(TEXT)).wrap());
+                        if actions {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Dismiss").clicked() {
+                                    close = true;
+                                }
+                                if ui.small_button("Open log").clicked() {
+                                    open_log = true;
+                                }
+                            });
+                        }
+                    });
+                });
+            let r = resp.response.rect;
+            ui.painter().rect_filled(
+                Rect::from_min_max(r.left_top() + Vec2::new(0.0, 6.0), Pos2::new(r.left() + 3.0, r.bottom() - 6.0)),
+                CornerRadius::same(1),
+                edge,
+            );
+            ui.add_space(8.0);
+        };
+        if let Some(t) = update {
+            bar(ui, ACCENT, &t, false);
+        }
+        if let Some(e) = self.error.clone() {
+            bar(ui, BAD, &e, true);
+        }
+        if close {
+            self.error = None;
+        }
+        if open_log {
+            self.error = None;
+            self.page = Page::Log;
         }
     }
 }

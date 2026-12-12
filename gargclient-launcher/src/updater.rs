@@ -49,7 +49,6 @@ pub struct Release {
     pub version: String,
     pub launcher: Option<Asset>,
     pub mod_jar: Option<Asset>,
-    pub rust_client: Option<Asset>,
     /// Release title and notes, for the "What's new" card.
     pub title: String,
     pub notes: String,
@@ -126,7 +125,6 @@ pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
     Ok(Release {
         version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
         launcher: find(&|n| n.eq_ignore_ascii_case("GargClient.exe")),
-        rust_client: find(&|n| n.eq_ignore_ascii_case("GargRust.exe")),
         title: r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| r.tag_name.clone()),
         notes: r.body.clone().unwrap_or_default(),
         mod_jar: find(&|n| {
@@ -201,24 +199,6 @@ pub fn ensure_mod_jar(http: &reqwest::blocking::Client, rel: &Release, dir: &Pat
     ensure_parent(&path)?;
     std::fs::write(&path, bytes)?;
     Ok(Some(path))
-}
-
-/// Make sure `dir/GargRust.exe` is the release's version. Returns its path.
-pub fn ensure_rust_client(http: &reqwest::blocking::Client, rel: &Release, dir: &Path) -> Result<Option<PathBuf>> {
-    let Some(asset) = &rel.rust_client else { return Ok(None) };
-    let exe = dir.join("GargRust.exe");
-    let marker = dir.join("version.txt");
-    let have = std::fs::read_to_string(&marker).unwrap_or_default();
-    if exe.exists() && have.trim() == rel.version {
-        return Ok(Some(exe));
-    }
-    let bytes = download_verified(http, asset)?;
-    ensure_parent(&exe)?;
-    let tmp = exe.with_extension("part");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, &exe)?;
-    std::fs::write(marker, &rel.version)?;
-    Ok(Some(exe))
 }
 
 #[cfg(test)]
