@@ -6,11 +6,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Gui;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
@@ -213,7 +215,7 @@ public final class Modules {
 		}
 	}
 
-	static final class Armor extends LinesModule {
+	static final class Armor extends IconRowsModule {
 		private static final EquipmentSlot[] SLOTS = {
 				EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND
 		};
@@ -229,39 +231,37 @@ public final class Modules {
 
 		@Override
 		public String description() {
-			return "Armor and held item durability";
+			return "Armor and held item with durability";
 		}
 
-
 		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
-			List<String> out = new ArrayList<>();
-			if (mc.player != null) {
+		protected List<Row> rows(Minecraft mc, boolean editing) {
+			List<Row> out = new ArrayList<>();
+			if (!editing && mc.player != null) {
 				for (EquipmentSlot slot : SLOTS) {
 					ItemStack s = mc.player.getItemBySlot(slot);
 					if (s.isEmpty()) {
 						continue;
 					}
-					String name = s.getHoverName().getString();
+					String text;
 					if (s.isDamageableItem()) {
-						int left = s.getMaxDamage() - s.getDamageValue();
-						out.add(name + "  " + left + "/" + s.getMaxDamage());
-					} else if (s.getCount() > 1) {
-						out.add(name + "  x" + s.getCount());
+						text = (s.getMaxDamage() - s.getDamageValue()) + "/" + s.getMaxDamage();
 					} else {
-						out.add(name);
+						text = s.getCount() > 1 ? "x" + s.getCount() : "";
 					}
+					out.add(Row.item(s, text, durabilityColor(s)));
 				}
 			}
-			if (out.isEmpty() && editing) {
-				out.add("Diamond Helmet  363/363");
-				out.add("Diamond Sword  1561/1561");
+			if (editing) {
+				out.add(Row.item(new ItemStack(Items.DIAMOND_HELMET), "363/363", 0xFF55FF40));
+				out.add(Row.item(new ItemStack(Items.DIAMOND_CHESTPLATE), "412/528", 0xFF98FF40));
+				out.add(Row.item(new ItemStack(Items.DIAMOND_SWORD), "1561/1561", 0xFF55FF40));
 			}
 			return out;
 		}
 	}
 
-	static final class Potions extends LinesModule {
+	static final class Potions extends IconRowsModule {
 		Potions() {
 			super("potions", "Potion effects", true, 330, 4);
 		}
@@ -273,23 +273,25 @@ public final class Modules {
 
 		@Override
 		public String description() {
-			return "Active effects and time left";
+			return "Active effects with their icons";
 		}
 
-
 		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
-			List<String> out = new ArrayList<>();
-			if (mc.player != null) {
+		protected List<Row> rows(Minecraft mc, boolean editing) {
+			List<Row> out = new ArrayList<>();
+			if (!editing && mc.player != null) {
 				for (MobEffectInstance e : mc.player.getActiveEffects()) {
 					String name = e.getEffect().value().getDisplayName().getString();
 					String level = e.getAmplifier() > 0 ? " " + roman(e.getAmplifier() + 1) : "";
-					out.add(name + level + "  " + duration(e));
+					// Blink in the last 10 seconds, like the vanilla effect icons.
+					int color = !e.isInfiniteDuration() && e.getDuration() < 200 && (System.currentTimeMillis() / 400) % 2 == 0
+							? 0xFFFF7070 : 0;
+					out.add(Row.sprite(Gui.getMobEffectSprite(e.getEffect()), 12, name + level + "  " + duration(e), color));
 				}
 			}
-			if (out.isEmpty() && editing) {
-				out.add("Speed II  1:30");
-				out.add("Strength  0:45");
+			if (editing) {
+				out.add(Row.sprite(Gui.getMobEffectSprite(MobEffects.SPEED), 12, "Speed II  1:30", 0));
+				out.add(Row.sprite(Gui.getMobEffectSprite(MobEffects.STRENGTH), 12, "Strength  0:45", 0));
 			}
 			return out;
 		}
@@ -382,7 +384,7 @@ public final class Modules {
 		}
 	}
 
-	static final class ItemCounter extends LinesModule {
+	static final class ItemCounter extends IconRowsModule {
 		ItemCounter() {
 			super("items", "Item counter", true, 110, 52);
 		}
@@ -397,7 +399,6 @@ public final class Modules {
 			return "Totems, gapples, pearls, arrows";
 		}
 
-
 		private static int count(Inventory inv, Item... items) {
 			int n = 0;
 			for (int i = 0; i < inv.getContainerSize(); i++) {
@@ -411,32 +412,26 @@ public final class Modules {
 			return n;
 		}
 
-		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
-			List<String> out = new ArrayList<>();
-			if (mc.player != null) {
-				Inventory inv = mc.player.getInventory();
-				int totems = count(inv, Items.TOTEM_OF_UNDYING);
-				int gapples = count(inv, Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE);
-				int pearls = count(inv, Items.ENDER_PEARL);
-				int arrows = count(inv, Items.ARROW, Items.SPECTRAL_ARROW, Items.TIPPED_ARROW);
-				if (totems > 0) {
-					out.add("Totems  " + totems);
-				}
-				if (gapples > 0) {
-					out.add("Gapples  " + gapples);
-				}
-				if (pearls > 0) {
-					out.add("Pearls  " + pearls);
-				}
-				if (arrows > 0) {
-					out.add("Arrows  " + arrows);
-				}
+		private static void add(List<Row> out, Item icon, int n) {
+			if (n > 0) {
+				out.add(Row.item(new ItemStack(icon), Integer.toString(n), 0));
 			}
-			if (out.isEmpty() && editing) {
-				out.add("Totems  2");
-				out.add("Gapples  12");
-				out.add("Pearls  16");
+		}
+
+		@Override
+		protected List<Row> rows(Minecraft mc, boolean editing) {
+			List<Row> out = new ArrayList<>();
+			if (!editing && mc.player != null) {
+				Inventory inv = mc.player.getInventory();
+				add(out, Items.TOTEM_OF_UNDYING, count(inv, Items.TOTEM_OF_UNDYING));
+				add(out, Items.GOLDEN_APPLE, count(inv, Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE));
+				add(out, Items.ENDER_PEARL, count(inv, Items.ENDER_PEARL));
+				add(out, Items.ARROW, count(inv, Items.ARROW, Items.SPECTRAL_ARROW, Items.TIPPED_ARROW));
+			}
+			if (editing) {
+				add(out, Items.TOTEM_OF_UNDYING, 2);
+				add(out, Items.GOLDEN_APPLE, 12);
+				add(out, Items.ENDER_PEARL, 16);
 			}
 			return out;
 		}

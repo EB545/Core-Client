@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 import dev.gargclient.GargConfig;
@@ -154,7 +155,8 @@ final class ExtraModules {
 	}
 
 	/** Blinks when a piece of armor or your held item is about to break. */
-	static final class DurabilityWarning extends LinesModule {
+	/** Blinks when a piece of armor or your held item is about to break. */
+	static final class DurabilityWarning extends IconRowsModule {
 		private static final float LOW = 0.10f;
 		private static final EquipmentSlot[] SLOTS = {
 				EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND
@@ -175,8 +177,12 @@ final class ExtraModules {
 		}
 
 		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
-			List<String> out = new ArrayList<>();
+		protected List<Row> rows(Minecraft mc, boolean editing) {
+			List<Row> out = new ArrayList<>();
+			if (editing) {
+				out.add(Row.item(new ItemStack(Items.DIAMOND_BOOTS), "6% left!", 0xFFFF5050));
+				return out;
+			}
 			if (mc.player != null) {
 				for (EquipmentSlot slot : SLOTS) {
 					ItemStack s = mc.player.getItemBySlot(slot);
@@ -185,12 +191,9 @@ final class ExtraModules {
 					}
 					float left = 1f - (float) s.getDamageValue() / s.getMaxDamage();
 					if (left <= LOW) {
-						out.add(s.getHoverName().getString() + " " + Math.round(left * 100) + "%!");
+						out.add(Row.item(s, Math.round(left * 100) + "% left!", 0xFFFF5050));
 					}
 				}
-			}
-			if (out.isEmpty() && editing) {
-				out.add("Diamond Boots 6%!");
 			}
 			return out;
 		}
@@ -229,7 +232,8 @@ final class ExtraModules {
 	}
 
 	/** How many of the held item you carry in total. */
-	static final class HeldItemCount extends LinesModule {
+	/** How many of the held item you carry in total. */
+	static final class HeldItemCount extends IconRowsModule {
 		HeldItemCount() {
 			super("helditem", "Held item count", false, 4, 280);
 		}
@@ -245,10 +249,13 @@ final class ExtraModules {
 		}
 
 		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
+		protected List<Row> rows(Minecraft mc, boolean editing) {
+			if (editing) {
+				return List.of(Row.item(new ItemStack(Items.COBBLESTONE), "x320", 0));
+			}
 			LocalPlayer p = mc.player;
 			if (p == null || p.getMainHandItem().isEmpty()) {
-				return editing ? List.of("Cobblestone  x320") : List.of();
+				return List.of();
 			}
 			ItemStack held = p.getMainHandItem();
 			int total = 0;
@@ -261,11 +268,11 @@ final class ExtraModules {
 			if (ItemStack.isSameItem(off, held)) {
 				total += off.getCount();
 			}
-			return List.of(held.getHoverName().getString() + "  x" + total);
+			return List.of(Row.item(held, "x" + total, 0));
 		}
 	}
 
-	static final class Experience extends LinesModule {
+	static final class Experience extends IconRowsModule {
 		Experience() {
 			super("xp", "Experience", false, 4, 296);
 		}
@@ -281,12 +288,16 @@ final class ExtraModules {
 		}
 
 		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
+		protected List<Row> rows(Minecraft mc, boolean editing) {
+			if (editing) {
+				return List.of(Row.item(new ItemStack(Items.EXPERIENCE_BOTTLE), "30  (42%)", 0xFF80FF20));
+			}
 			LocalPlayer p = mc.player;
 			if (p == null) {
-				return editing ? List.of("Level 30  (42%)") : List.of();
+				return List.of();
 			}
-			return List.of("Level " + p.experienceLevel + "  (" + Math.round(p.experienceProgress * 100) + "%)");
+			return List.of(Row.item(new ItemStack(Items.EXPERIENCE_BOTTLE),
+					p.experienceLevel + "  (" + Math.round(p.experienceProgress * 100) + "%)", 0xFF80FF20));
 		}
 	}
 

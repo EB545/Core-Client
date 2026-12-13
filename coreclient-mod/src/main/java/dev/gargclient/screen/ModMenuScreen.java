@@ -93,7 +93,6 @@ public final class ModMenuScreen extends Screen {
 		int px = (this.width - pw) / 2;
 		int py = (this.height - ph) / 2;
 		int headerH = 28;
-		int sideW = Math.min(112, pw / 4);
 
 		roundFill(g, px, py, pw, ph, R_BIG, PANEL);
 		roundFill(g, px, py, pw, headerH, R_BIG, TL | TR, HEADER);
@@ -109,12 +108,12 @@ public final class ModMenuScreen extends Screen {
 		spaced(g, "CLIENT", lx + 18 + spacedWidth("CORE", 1) + 3, ly, accent, 1);
 
 		// Tabs
-		int tx = px + sideW + 40;
+		int tx = px + 110;
 		tx = tabButton(g, tx, py + 6, "MODS", tab == Tab.MODS, mouseX, mouseY, () -> {
 			tab = Tab.MODS;
 			options = null;
 		});
-		tabButton(g, tx + 4, py + 6, "SETTINGS", tab == Tab.SETTINGS, mouseX, mouseY, () -> {
+		int tabsEnd = tabButton(g, tx + 4, py + 6, "SETTINGS", tab == Tab.SETTINGS, mouseX, mouseY, () -> {
 			tab = Tab.SETTINGS;
 			options = null;
 			searchFocused = false;
@@ -128,15 +127,31 @@ public final class ModMenuScreen extends Screen {
 		g.centeredText(this.font, "x", cx + 8, py + 9, TEXT);
 		hits.add(new Hit(cx, py + 6, 16, 16, this::onClose));
 
-		// Sidebar
-		int sy = py + headerH + 1;
-		roundFill(g, px, sy, sideW, py + ph - sy, R_BIG, BL, SIDE);
-		g.fill(px + sideW, sy, px + sideW + 1, py + ph, DIVIDER);
-		drawSidebar(g, px, sy, sideW, py + ph - sy, mouseX, mouseY);
+		// Edit HUD layout: the one filled button in the menu, next to the close button.
+		int bw = spacedWidth("EDIT HUD LAYOUT", 1) + 16;
+		int bx = cx - 6 - bw;
+		boolean editHover = inside(mouseX, mouseY, bx, py + 6, bw, 16);
+		roundFill(g, bx, py + 6, bw, 16, R_MED, editHover ? lighten(accent) : darken(accent));
+		roundOutline(g, bx, py + 6, bw, 16, R_MED, accent);
+		spaced(g, "EDIT HUD LAYOUT", bx + 8, py + 10, 0xFFFFFFFF, 1);
+		hits.add(new Hit(bx, py + 6, bw, 16, () -> this.minecraft.setScreen(new HudEditorScreen(this))));
 
-		int cx0 = px + sideW + 10;
+		int on = 0;
+		for (HudModule m : Modules.ALL) {
+			if (m.state.enabled) {
+				on++;
+			}
+		}
+		String count = on + " of " + Modules.ALL.size() + " on";
+		int countX = bx - 8 - this.font.width(count);
+		if (countX > tabsEnd + 8) {
+			g.text(this.font, count, countX, py + 10, MUTED, false);
+		}
+
+		int sy = py + headerH + 1;
+		int cx0 = px + 10;
 		int cy0 = sy + 8;
-		int cw = pw - sideW - 20;
+		int cw = pw - 20;
 		int ch = py + ph - cy0 - 8;
 		if (tab == Tab.MODS) {
 			drawMods(g, cx0, cy0, cw, ch, mouseX, mouseY);
@@ -147,62 +162,6 @@ public final class ModMenuScreen extends Screen {
 		if (options != null) {
 			drawOptions(g, mouseX, mouseY);
 		}
-	}
-
-	private void drawSidebar(GuiGraphicsExtractor g, int x, int y, int w, int h, int mouseX, int mouseY) {
-		GargConfig cfg = GargConfig.get();
-		spaced(g, "QUICK", x + 8, y + 8, MUTED, 1);
-		int ry = y + 20;
-		ry = quickRow(g, x, ry, w, "Toggle sprint", cfg.toggleSprint, mouseX, mouseY, () -> {
-			cfg.toggleSprint = !cfg.toggleSprint;
-			if (!cfg.toggleSprint) {
-				cfg.sprintToggled = false;
-			}
-		});
-		ry = quickRow(g, x, ry, w, "Toggle sneak", cfg.toggleSneak, mouseX, mouseY, () -> {
-			cfg.toggleSneak = !cfg.toggleSneak;
-			if (!cfg.toggleSneak) {
-				cfg.sneakToggled = false;
-			}
-		});
-		ry = quickRow(g, x, ry, w, "Smooth zoom", cfg.smoothZoom, mouseX, mouseY, () -> cfg.smoothZoom = !cfg.smoothZoom);
-		ry = quickRow(g, x, ry, w, "Backgrounds", cfg.background, mouseX, mouseY, () -> cfg.background = !cfg.background);
-		quickRow(g, x, ry, w, "Text shadow", cfg.textShadow, mouseX, mouseY, () -> cfg.textShadow = !cfg.textShadow);
-
-		int on = 0;
-		for (HudModule m : Modules.ALL) {
-			if (m.state.enabled) {
-				on++;
-			}
-		}
-		String count = on + " of " + Modules.ALL.size() + " mods on";
-		g.text(this.font, count, x + 8, y + h - 40, MUTED, false);
-
-		// Edit HUD layout: the one filled button in the menu.
-		int bx = x + 6;
-		int by = y + h - 26;
-		int bw = w - 12;
-		boolean hover = inside(mouseX, mouseY, bx, by, bw, 18);
-		roundFill(g, bx, by, bw, 18, R_MED, hover ? lighten(cfg.accentColor) : darken(cfg.accentColor));
-		roundOutline(g, bx, by, bw, 18, R_MED, cfg.accentColor);
-		spacedCentered(g, "EDIT HUD LAYOUT", bx + bw / 2, by + 5, 0xFFFFFFFF, 1);
-		hits.add(new Hit(bx, by, bw, 18, () -> this.minecraft.setScreen(new HudEditorScreen(this))));
-	}
-
-	private int quickRow(GuiGraphicsExtractor g, int x, int y, int w, String label, boolean value,
-			int mouseX, int mouseY, Runnable action) {
-		boolean hover = inside(mouseX, mouseY, x + 4, y, w - 8, 16);
-		if (hover) {
-			roundFill(g, x + 4, y, w - 8, 16, R_MED, 0x20FFFFFF);
-		}
-		g.text(this.font, label, x + 8, y + 4, TEXT, false);
-		int dot = value ? ON : OFF;
-		roundFill(g, x + w - 15, y + 5, 7, 7, R_MED, dot);
-		hits.add(new Hit(x + 4, y, w - 8, 16, () -> {
-			action.run();
-			GargConfig.get().save();
-		}));
-		return y + 17;
 	}
 
 	private void drawMods(GuiGraphicsExtractor g, int x, int y, int w, int h, int mouseX, int mouseY) {
@@ -256,7 +215,7 @@ public final class ModMenuScreen extends Screen {
 		gridY = y + 22;
 		gridW = w - 6;
 		gridH = h - 22;
-		int cols = gridW >= 330 ? 3 : 2;
+		int cols = gridW >= 440 ? 4 : gridW >= 300 ? 3 : 2;
 		int gap = 6;
 		int tileW = (gridW - gap * (cols - 1)) / cols;
 		int tileH = 26;

@@ -7,10 +7,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import dev.gargclient.CombatTracker;
 import dev.gargclient.GargConfig;
@@ -113,8 +115,10 @@ final class MoreModules {
 			String shown = mc.font.width(name) > W - 10 ? mc.font.plainSubstrByWidth(name, W - 16) + "…" : name;
 			text(g, mc.font, shown, x + 6, y + 4, cfg.textColor);
 
-			String hpText = String.format("%.1f", hp) + (absorb > 0 ? " +" + String.format("%.0f", absorb) : "") + " HP";
-			text(g, mc.font, hpText, x + 6, y + 15, healthColor(hp / max));
+			String hpText = String.format("%.1f", hp) + (absorb > 0 ? " +" + String.format("%.0f", absorb) : "");
+			g.blitSprite(RenderPipelines.GUI_TEXTURED, absorb > 0 ? IconRowsModule.HEART_ABSORB : IconRowsModule.HEART,
+					x + 6, y + 14, 9, 9);
+			text(g, mc.font, hpText, x + 18, y + 15, healthColor(hp / max));
 			String d = String.format("%.1fm", dist);
 			text(g, mc.font, d, x + W - 4 - mc.font.width(d), y + 15, 0xFFAAAAAA);
 
@@ -132,14 +136,14 @@ final class MoreModules {
 	}
 
 	/** Armor and held item as icons, with durability next to each. */
+	/** Armor, main hand and offhand side by side like a mini hotbar, with durability under each. */
 	static final class ArmorIcons extends HudModule {
 		private static final EquipmentSlot[] SLOTS = {
 				EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND
 		};
-		private static final int ROW = 17;
 
 		ArmorIcons() {
-			super("armor_icons", "Armor HUD", false, 4, 230);
+			super("armor_icons", "Armor bar", false, 4, 230);
 		}
 
 		@Override
@@ -149,10 +153,10 @@ final class MoreModules {
 
 		@Override
 		public String description() {
-			return "Armor icons with durability";
+			return "Gear in a row with durability under each";
 		}
 
-		private static List<ItemStack> stacks(Minecraft mc) {
+		private static List<ItemStack> stacks(Minecraft mc, boolean editing) {
 			List<ItemStack> out = new ArrayList<>();
 			if (mc.player != null) {
 				for (EquipmentSlot slot : SLOTS) {
@@ -162,60 +166,63 @@ final class MoreModules {
 					}
 				}
 			}
+			if (out.isEmpty() && editing) {
+				out.add(new ItemStack(Items.DIAMOND_HELMET));
+				out.add(new ItemStack(Items.DIAMOND_CHESTPLATE));
+				out.add(new ItemStack(Items.DIAMOND_LEGGINGS));
+				out.add(new ItemStack(Items.DIAMOND_BOOTS));
+			}
 			return out;
 		}
 
 		private static String label(ItemStack s) {
-			if (s.isDamageableItem()) {
-				return Integer.toString(s.getMaxDamage() - s.getDamageValue());
+			if (s.isDamageableItem() && s.getMaxDamage() > 0) {
+				return Math.round(100f * (s.getMaxDamage() - s.getDamageValue()) / s.getMaxDamage()) + "%";
 			}
 			return s.getCount() > 1 ? Integer.toString(s.getCount()) : "";
 		}
 
+		private static int cell(Minecraft mc) {
+			return Math.max(18, mc.font.width("100%") + 2);
+		}
+
 		@Override
 		public boolean hasContent(Minecraft mc) {
-			return !stacks(mc).isEmpty();
+			return !stacks(mc, false).isEmpty();
 		}
 
 		@Override
 		public int width(Minecraft mc) {
-			int w = mc.font.width("0000");
-			for (ItemStack s : stacks(mc)) {
-				w = Math.max(w, mc.font.width(label(s)));
-			}
-			return 16 + 4 + w + PAD * 2;
+			return PAD * 2 + Math.max(1, stacks(mc, true).size()) * cell(mc);
 		}
 
 		@Override
 		public int height(Minecraft mc) {
-			return Math.max(1, stacks(mc).size()) * ROW + PAD * 2 - 1;
+			return PAD * 2 + 16 + 2 + mc.font.lineHeight;
 		}
 
 		@Override
 		public void draw(GuiGraphicsExtractor g, Minecraft mc, int x, int y, boolean editing) {
-			List<ItemStack> stacks = stacks(mc);
+			List<ItemStack> stacks = stacks(mc, editing);
 			if (stacks.isEmpty()) {
-				if (editing) {
-					box(g, x, y, width(mc), height(mc));
-					text(g, mc.font, "Armor HUD", x + PAD, y + PAD + 4, GargConfig.get().textColor);
-				}
 				return;
 			}
-			box(g, x, y, width(mc), height(mc));
-			int ty = y + PAD;
+			int cell = cell(mc);
+			box(g, x, y, PAD * 2 + stacks.size() * cell, height(mc));
+			int cx = x + PAD;
 			for (ItemStack s : stacks) {
-				g.item(s, x + PAD, ty);
-				int color = GargConfig.get().textColor;
-				if (s.isDamageableItem()) {
-					color = healthColor(1f - (float) s.getDamageValue() / Math.max(1, s.getMaxDamage()));
-				}
-				text(g, mc.font, label(s), x + PAD + 20, ty + 4, color);
-				ty += ROW;
+				g.item(s, cx + (cell - 16) / 2, y + PAD);
+				String l = label(s);
+				int color = s.isDamageableItem()
+						? healthColor(1f - (float) s.getDamageValue() / Math.max(1, s.getMaxDamage()))
+						: GargConfig.get().textColor;
+				text(g, mc.font, l, cx + (cell - mc.font.width(l)) / 2, y + PAD + 18, color);
+				cx += cell;
 			}
 		}
 	}
 
-	static final class Health extends LinesModule {
+	static final class Health extends IconRowsModule {
 		Health() {
 			super("health", "Health & hunger", false, 4, 260);
 		}
@@ -231,18 +238,25 @@ final class MoreModules {
 		}
 
 		@Override
-		protected List<String> lines(Minecraft mc, boolean editing) {
+		protected List<Row> rows(Minecraft mc, boolean editing) {
 			LocalPlayer p = mc.player;
+			if (editing) {
+				return List.of(Row.sprite(HEART, 9, "18.5 / 20", healthColor(18.5f / 20f)),
+						Row.sprite(HEART_ABSORB, 9, "+4", 0xFFFFD34D),
+						Row.sprite(FOOD, 9, "20  (5.0 sat)", 0));
+			}
 			if (p == null) {
-				return editing ? List.of("HP 20.0 / 20", "Food 20  Sat 5.0") : List.of();
+				return List.of();
 			}
-			String hp = String.format("HP %.1f / %.0f", p.getHealth(), p.getMaxHealth());
+			List<Row> out = new ArrayList<>();
+			out.add(Row.sprite(HEART, 9, String.format("%.1f / %.0f", p.getHealth(), p.getMaxHealth()),
+					healthColor(p.getHealth() / Math.max(1f, p.getMaxHealth()))));
 			if (p.getAbsorptionAmount() > 0) {
-				hp += String.format("  +%.0f", p.getAbsorptionAmount());
+				out.add(Row.sprite(HEART_ABSORB, 9, String.format("+%.0f", p.getAbsorptionAmount()), 0xFFFFD34D));
 			}
-			String food = "Food " + p.getFoodData().getFoodLevel()
-					+ String.format("  Sat %.1f", p.getFoodData().getSaturationLevel());
-			return List.of(hp, food);
+			out.add(Row.sprite(FOOD, 9, p.getFoodData().getFoodLevel()
+					+ String.format("  (%.1f sat)", p.getFoodData().getSaturationLevel()), 0));
+			return out;
 		}
 	}
 
