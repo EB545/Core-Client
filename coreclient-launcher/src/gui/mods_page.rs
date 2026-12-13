@@ -278,7 +278,7 @@ impl App {
                             }
                             self.mm.status =
                                 "Couldn't reach Modrinth. Check your connection and press Search to try again.".into();
-                            self.log.push_back(format!("[mods] Modrinth search failed: {e}"));
+                            self.log.push(&format!("[mods] Modrinth search failed: {e}"));
                         }
                     }
                 }
@@ -290,7 +290,7 @@ impl App {
                             versions: Arc::new(versions),
                         },
                         Err(e) => {
-                            self.log.push_back(format!("[mods] {e}"));
+                            self.log.push(&format!("[mods] {e}"));
                             DState::Failed("Couldn't load this mod from Modrinth.".into())
                         }
                     };
@@ -304,7 +304,7 @@ impl App {
                     }
                     Err(e) => {
                         if key == self.mm.info_key {
-                            self.log.push_back(format!("[mods] {e}"));
+                            self.log.push(&format!("[mods] {e}"));
                         }
                     }
                 },

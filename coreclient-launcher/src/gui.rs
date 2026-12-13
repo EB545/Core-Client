@@ -2,7 +2,6 @@
 //! a launch button with a version picker and release-note cards, and pages for versions, mods,
 //! settings, accounts and the log.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +18,7 @@ use crate::paths::Paths;
 use crate::progress::{Event, Reporter};
 use crate::{launch, net, sysinfo, updater};
 
+mod log_page;
 mod mods_page;
 
 // ---------- palette ----------
@@ -105,7 +105,7 @@ struct App {
     busy: bool,
     stage: String,
     progress: Option<(u64, u64)>,
-    log: VecDeque<String>,
+    log: log_page::LogBook,
     device_code: Option<(String, String)>,
     offline_name: String,
     new_local_mod: String,
@@ -168,7 +168,7 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         busy: false,
         stage: "Ready to play".into(),
         progress: None,
-        log: VecDeque::new(),
+        log: Default::default(),
         device_code: None,
         offline_name: String::new(),
         new_local_mod: String::new(),
@@ -651,12 +651,7 @@ impl App {
                 }
                 Msg::Event(Event::Progress { done, total }) => self.progress = Some((done, total)),
                 Msg::Event(Event::Running(r)) => self.running = r,
-                Msg::Event(Event::Log(l)) => {
-                    self.log.push_back(l);
-                    while self.log.len() > 3000 {
-                        self.log.pop_front();
-                    }
-                }
+                Msg::Event(Event::Log(l)) => self.log.push(&l),
                 Msg::Event(Event::DeviceCode { url, code }) => {
                     let _ = open::that(&url);
                     self.device_code = Some((url, code));
@@ -681,9 +676,15 @@ impl App {
                 Msg::Finished(res) => {
                     self.running = false;
                     match res {
-                        Ok(s) => self.stage = s,
+                        Ok(s) => {
+                            if s.starts_with("Game exited") {
+                                self.log.push(&format!("[launcher] Error: {s}"));
+                            }
+                            self.stage = s;
+                        }
                         Err(e) => {
                             self.stage = "Launch failed".into();
+                            self.log.push(&format!("[launcher] Launch failed: {e}"));
                             self.error = Some(e);
                         }
                     }
@@ -972,41 +973,6 @@ impl App {
         self.fetch_heads(ctx, wanted);
     }
 
-    fn log_page(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "Log", "Output from the last launch.");
-        ui.horizontal(|ui| {
-            if ui.button("Copy all").clicked() {
-                let text: Vec<&str> = self.log.iter().map(String::as_str).collect();
-                ui.ctx().copy_text(text.join("\n"));
-            }
-            if ui.button("Clear").clicked() {
-                self.log.clear();
-            }
-        });
-        egui::Frame::new()
-            .fill(Color32::from_rgb(8, 9, 14))
-            .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
-                    if self.log.is_empty() {
-                        ui.label(RichText::new("Nothing yet — press Play.").color(MUTED));
-                    }
-                    for l in &self.log {
-                        let c = if l.contains("ERROR") || l.contains("Exception") {
-                            BAD
-                        } else if l.contains("WARN") {
-                            Color32::from_rgb(240, 200, 100)
-                        } else {
-                            Color32::from_rgb(190, 195, 215)
-                        };
-                        ui.label(RichText::new(l).monospace().color(c));
-                    }
-                });
-            });
-    }
 }
 
 impl eframe::App for App {
