@@ -4,8 +4,9 @@ Client-only Fabric mod. Needs Fabric API. Build it with JDK 25: `./gradlew build
 
 Code map:
 - `GargClient.java` — key mappings, tick logic (toggle sprint, zoom), HUD registration
-- `module/` — every HUD module; add your own by extending `LinesModule` or `HudModule` and listing it in `Modules.init()`
-- `screen/HudEditorScreen.java` — drag-and-drop editor
+- `module/` — every HUD module (`Modules.java` and `MoreModules.java`); add your own by extending `LinesModule` or `HudModule`, giving it a `category()` and `description()`, and listing it in `Modules.init()`
+- `screen/ModMenuScreen.java` — the Right Shift menu: module cards with categories and search, plus settings
+- `screen/HudEditorScreen.java` — drag-and-drop layout editor with snapping, opened from the menu
 - `GargConfig.java` — `config/coreclient.json`
 
 Notes:

@@ -1,7 +1,8 @@
 {
   "key.category.coreclient.main": "CoreClient",
-  "key.coreclient.editor": "Open HUD editor",
+  "key.coreclient.editor": "Open CoreClient menu",
   "key.coreclient.zoom": "Zoom (hold)",
   "key.coreclient.toggle_sprint": "Toggle sprint",
-  "coreclient.editor.title": "CoreClient HUD editor"
+  "coreclient.editor.title": "CoreClient HUD editor",
+  "coreclient.menu.title": "CoreClient"
 }

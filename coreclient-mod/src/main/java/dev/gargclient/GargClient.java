@@ -23,6 +23,7 @@ import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import dev.gargclient.module.HudModule;
 import dev.gargclient.module.Modules;
 import dev.gargclient.screen.HudEditorScreen;
+import dev.gargclient.screen.ModMenuScreen;
 
 public final class GargClient implements ClientModInitializer {
 	public static final String MOD_ID = "coreclient";
@@ -78,7 +79,7 @@ public final class GargClient implements ClientModInitializer {
 
 		while (editorKey.consumeClick()) {
 			if (mc.screen == null) {
-				mc.setScreen(new HudEditorScreen());
+				mc.setScreen(new ModMenuScreen());
 			}
 		}
 

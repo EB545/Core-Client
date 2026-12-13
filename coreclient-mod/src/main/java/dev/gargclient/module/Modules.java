@@ -47,6 +47,7 @@ public final class Modules {
 		ALL.add(new Compass());
 		ALL.add(new Memory());
 		ALL.add(new ServerAddress());
+		MoreModules.addTo(ALL);
 	}
 
 	public static void resetLayout() {
@@ -62,6 +63,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "Info";
+		}
+
+		@Override
+		public String description() {
+			return "Frames per second";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			return List.of(mc.getFps() + " FPS");
 		}
@@ -73,6 +85,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "Combat";
+		}
+
+		@Override
+		public String description() {
+			return "Left and right clicks per second";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			return List.of(CpsTracker.left() + " | " + CpsTracker.right() + " CPS");
 		}
@@ -82,6 +105,17 @@ public final class Modules {
 		Coords() {
 			super("coords", "Coordinates", true, 4, 36);
 		}
+
+		@Override
+		public String category() {
+			return "World";
+		}
+
+		@Override
+		public String description() {
+			return "Your X, Y, Z and facing";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
@@ -99,6 +133,17 @@ public final class Modules {
 		Ping() {
 			super("ping", "Ping", true, 4, 62);
 		}
+
+		@Override
+		public String category() {
+			return "Info";
+		}
+
+		@Override
+		public String description() {
+			return "Your latency to the server";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
@@ -119,6 +164,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "Info";
+		}
+
+		@Override
+		public String description() {
+			return "Real-world time";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			return List.of(LocalTime.now().format(FMT));
 		}
@@ -128,6 +184,17 @@ public final class Modules {
 		SprintStatus() {
 			super("sprint", "Sprint status", true, 4, 94);
 		}
+
+		@Override
+		public String category() {
+			return "Player";
+		}
+
+		@Override
+		public String description() {
+			return "Shows when you are sprinting";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
@@ -150,6 +217,17 @@ public final class Modules {
 		Armor() {
 			super("armor", "Armor status", true, 4, 196);
 		}
+
+		@Override
+		public String category() {
+			return "Player";
+		}
+
+		@Override
+		public String description() {
+			return "Armor and held item durability";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
@@ -183,6 +261,17 @@ public final class Modules {
 		Potions() {
 			super("potions", "Potion effects", true, 330, 4);
 		}
+
+		@Override
+		public String category() {
+			return "Player";
+		}
+
+		@Override
+		public String description() {
+			return "Active effects and time left";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
@@ -221,6 +310,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "Combat";
+		}
+
+		@Override
+		public String description() {
+			return "Distance of your last hit";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			double r = CombatTracker.reach();
 			if (r < 0) {
@@ -234,6 +334,17 @@ public final class Modules {
 		Combo() {
 			super("combo", "Combo", true, 110, 20);
 		}
+
+		@Override
+		public String category() {
+			return "Combat";
+		}
+
+		@Override
+		public String description() {
+			return "Hits in a row without being hit";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
@@ -251,6 +362,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "Player";
+		}
+
+		@Override
+		public String description() {
+			return "Your horizontal speed";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			return List.of(String.format("%.1f b/s", CombatTracker.speed()));
 		}
@@ -260,6 +382,17 @@ public final class Modules {
 		ItemCounter() {
 			super("items", "Item counter", true, 110, 52);
 		}
+
+		@Override
+		public String category() {
+			return "Combat";
+		}
+
+		@Override
+		public String description() {
+			return "Totems, gapples, pearls, arrows";
+		}
+
 
 		private static int count(Inventory inv, Item... items) {
 			int n = 0;
@@ -313,6 +446,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "World";
+		}
+
+		@Override
+		public String description() {
+			return "Heading in degrees";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			if (mc.player == null) {
 				return editing ? List.of("NW  315°") : List.of();
@@ -330,6 +474,17 @@ public final class Modules {
 		}
 
 		@Override
+		public String category() {
+			return "Info";
+		}
+
+		@Override
+		public String description() {
+			return "Java memory in use";
+		}
+
+
+		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			Runtime rt = Runtime.getRuntime();
 			long used = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
@@ -342,6 +497,17 @@ public final class Modules {
 		ServerAddress() {
 			super("server", "Server address", false, 200, 36);
 		}
+
+		@Override
+		public String category() {
+			return "Info";
+		}
+
+		@Override
+		public String description() {
+			return "The server you are on";
+		}
+
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {

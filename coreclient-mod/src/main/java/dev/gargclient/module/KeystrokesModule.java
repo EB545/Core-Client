@@ -20,6 +20,16 @@ public final class KeystrokesModule extends HudModule {
 	}
 
 	@Override
+	public String category() {
+		return "Combat";
+	}
+
+	@Override
+	public String description() {
+		return "WASD, mouse buttons and space";
+	}
+
+	@Override
 	public int width(Minecraft mc) {
 		return WIDTH;
 	}

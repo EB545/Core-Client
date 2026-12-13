@@ -3,6 +3,7 @@ package dev.gargclient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -22,15 +23,22 @@ public final class CombatTracker {
 	private static double lastZ = Double.NaN;
 	private static double speed;
 
+	private static LivingEntity target;
+	private static long targetAt;
+
 	private CombatTracker() {
 	}
 
 	/** Called when the local player attacks an entity. */
-	public static void onAttack(LocalPlayer player, Entity target) {
+	public static void onAttack(LocalPlayer player, Entity hit) {
 		long now = System.currentTimeMillis();
-		lastReach = distanceToBox(player.getEyePosition(), target.getBoundingBox());
+		lastReach = distanceToBox(player.getEyePosition(), hit.getBoundingBox());
 		combo = now - lastHitAt <= COMBO_WINDOW_MS ? combo + 1 : 1;
 		lastHitAt = now;
+		if (hit instanceof LivingEntity living) {
+			target = living;
+			targetAt = now;
+		}
 	}
 
 	/** Called every client tick. */
@@ -39,6 +47,7 @@ public final class CombatTracker {
 		if (p == null) {
 			lastX = Double.NaN;
 			combo = 0;
+			target = null;
 			return;
 		}
 		// Getting hit ends your combo.
@@ -86,5 +95,14 @@ public final class CombatTracker {
 
 	public static double speed() {
 		return speed;
+	}
+
+	/** The last living thing you hit, for 5 seconds after the hit (or while it is still alive and near). */
+	public static LivingEntity target() {
+		if (target == null || target.isRemoved() || !target.isAlive()
+				|| System.currentTimeMillis() - targetAt > 5000) {
+			return null;
+		}
+		return target;
 	}
 }

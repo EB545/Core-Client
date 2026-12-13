@@ -27,6 +27,16 @@ public abstract class HudModule {
 	/** Draw at (x, y). In the editor, modules with nothing to show draw a preview instead. */
 	public abstract void draw(GuiGraphicsExtractor g, Minecraft mc, int x, int y, boolean editing);
 
+	/** Group shown in the Right Shift menu: Combat, Player, World or Info. */
+	public String category() {
+		return "Info";
+	}
+
+	/** One line about what the module shows, for the Right Shift menu. */
+	public String description() {
+		return "";
+	}
+
 	/** Whether there is anything to show right now (e.g. potions only with effects). */
 	public boolean hasContent(Minecraft mc) {
 		return true;
