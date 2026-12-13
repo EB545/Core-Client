@@ -22,6 +22,8 @@ pub struct Prepared {
     pub classpath: Vec<PathBuf>,
     pub game_dir: PathBuf,
     pub natives_dir: PathBuf,
+    /// `-Dlog4j.configurationFile=...` for this version, if Mojang provides one.
+    pub log_config: Option<String>,
 }
 
 /// Download/verify the version, libraries, assets, Java and mods.
@@ -30,15 +32,30 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
     let mc = cfg.minecraft_version.trim();
     let threads = cfg.download_threads;
 
-    report(Event::Stage(format!("Resolving Minecraft {mc} + Fabric")));
-    let loader = if cfg.fabric_loader.trim().is_empty() {
-        version::newest_fabric_loader(&http)?
+    // Fabric when it supports this version and the player hasn't picked vanilla.
+    let use_fabric = !cfg.vanilla
+        && match version::fabric_supports(&http, mc) {
+            Ok(yes) => yes,
+            // Offline: trust a cached Fabric profile if there is one.
+            Err(_) => mc == crate::config::DEFAULT_MC_VERSION,
+        };
+    report(Event::Stage(if use_fabric {
+        format!("Resolving Minecraft {mc} + Fabric")
     } else {
-        cfg.fabric_loader.trim().to_string()
-    };
+        format!("Resolving Minecraft {mc}")
+    }));
     let vanilla = version::vanilla(&http, paths, mc)?;
-    let fabric = version::fabric_profile(&http, paths, mc, &loader)?;
-    let merged = version::merge(vanilla, fabric);
+    let merged = if use_fabric {
+        let loader = if cfg.fabric_loader.trim().is_empty() {
+            version::newest_fabric_loader(&http)?
+        } else {
+            cfg.fabric_loader.trim().to_string()
+        };
+        let fabric = version::fabric_profile(&http, paths, mc, &loader)?;
+        version::merge(vanilla, fabric)
+    } else {
+        vanilla
+    };
     report(Event::Log(format!("[launcher] profile {}", merged.id)));
 
     // Client jar + libraries
@@ -58,6 +75,7 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
     let features = feature_flags(cfg);
     let mut classpath = vec![];
     let mut seen = HashSet::new();
+    let mut natives = vec![];
     for lib in &merged.libraries {
         if !version::rules_allow(lib.rules.as_deref(), &features) {
             continue;
@@ -67,8 +85,27 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
                 classpath.push(d.path.clone());
                 files.push(d);
             }
+        // Before 1.19, native files ship in separate jars that have to be unpacked.
+        if let Some(d) = lib.native_download(&paths.libraries(), version::os_name(), version::os_arch())? {
+            natives.push((d.path.clone(), lib.native_excludes()));
+            files.push(d);
+        }
     }
     classpath.push(client_jar);
+
+    // Mojang's log4j config for this version (it also blocks the Log4Shell lookups on old versions).
+    let mut log_config = None;
+    if let Some(client) = merged.logging.as_ref().and_then(|l| l.client.as_ref()) {
+        let path = paths.assets().join("log_configs").join(&client.file.id);
+        files.push(Download {
+            url: client.file.url.clone(),
+            path: path.clone(),
+            sha1: client.file.sha1.clone(),
+            size: client.file.size,
+            executable: false,
+        });
+        log_config = Some(client.argument.replace("${path}", &path.to_string_lossy()));
+    }
     net::download_all(&http, files, threads, report)?;
 
     // Assets
@@ -96,10 +133,11 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
     };
 
     // Mods: the CoreClient mod comes from the newest GitHub release when one is set up,
-    // otherwise from the jar paths the user added.
-    let game_dir = paths.instance(&cfg.instance);
-    let mut local = cfg.local_mods.clone();
-    if !cfg.update_repo.trim().is_empty() {
+    // otherwise from the jar paths the user added. It only exists for 26.1.x.
+    let instance = cfg.instance_for_version();
+    let game_dir = paths.instance(&instance);
+    let mut local = if cfg.has_coreclient_mod() { cfg.local_mods.clone() } else { vec![] };
+    if use_fabric && cfg.has_coreclient_mod() && !cfg.update_repo.trim().is_empty() {
         let got = updater::latest(&http, &cfg.update_repo)
             .and_then(|rel| updater::ensure_mod_jar(&http, &rel, &paths.root.join("mod-cache")));
         match got {
@@ -115,13 +153,18 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
             Err(e) => report(Event::Log(format!("[update] couldn't get the mod from GitHub ({e:#}); using local jars"))),
         }
     }
-    mods::sync(&http, &paths.mods_dir(&cfg.instance), mc, &cfg.modrinth_mods, &local, report)?;
+    if use_fabric {
+        mods::sync(&http, &paths.mods_dir(&instance), mc, &cfg.modrinth_mods, &local, report)?;
+    }
 
     let natives_dir = paths.natives_dir(&merged.id);
     std::fs::create_dir_all(&natives_dir)?;
+    for (jar, exclude) in &natives {
+        version::extract_natives(jar, &natives_dir, exclude)?;
+    }
     std::fs::create_dir_all(&game_dir)?;
 
-    Ok(Prepared { version: merged, java, classpath, game_dir, natives_dir })
+    Ok(Prepared { version: merged, java, classpath, game_dir, natives_dir, log_config })
 }
 
 fn feature_flags(cfg: &Config) -> Features {
@@ -216,6 +259,7 @@ pub fn build_args(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account) -> V
         ("clientid", cfg.client_id().unwrap_or_default()),
         ("user_type", if acc.offline { "legacy".into() } else { "msa".into() }),
         ("user_properties", "{}".into()),
+        ("auth_session", format!("token:{}:{}", acc.access_token, acc.uuid)),
         ("version_name", p.version.id.clone()),
         ("version_type", "CoreClient".into()),
         ("game_directory", p.game_dir.to_string_lossy().into_owned()),
@@ -241,6 +285,11 @@ pub fn build_args(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account) -> V
         args.push(cp);
     } else {
         args.extend(expand(&p.version.arguments.jvm, &features, &vars));
+    }
+    // Belt and braces against Log4Shell on old versions, on top of Mojang's config file.
+    args.push("-Dlog4j2.formatMsgNoLookups=true".into());
+    if let Some(log) = &p.log_config {
+        args.push(log.clone());
     }
     args.extend(cfg.extra_jvm_args.iter().cloned());
     args.push(p.version.main_class.clone());
@@ -347,6 +396,7 @@ mod tests {
             classpath: vec![PathBuf::from("/a.jar"), PathBuf::from("/b.jar")],
             game_dir: PathBuf::from("/game"),
             natives_dir: PathBuf::from("/nat"),
+            log_config: None,
         };
         let mut cfg = Config::default();
         cfg.resolution = Some((1280, 720));
@@ -364,5 +414,44 @@ mod tests {
             assert!(!args.contains(&"-XstartOnFirstThread".to_string()));
         }
     }
+
+    #[test]
+    fn legacy_game_arguments() {
+        let v: VersionJson = serde_json::from_str(
+            r#"{"id":"1.8.9","mainClass":"net.minecraft.client.main.Main",
+                "minecraftArguments":"--username ${auth_player_name} --session ${auth_session} --userProperties ${user_properties} --gameDir ${game_directory}"}"#,
+        )
+        .unwrap();
+        let p = Prepared {
+            version: v,
+            java: PathBuf::from("java"),
+            classpath: vec![PathBuf::from("/a.jar")],
+            game_dir: PathBuf::from("/g"),
+            natives_dir: PathBuf::from("/nat"),
+            log_config: Some("-Dlog4j.configurationFile=/cfg.xml".into()),
+        };
+        let cfg = Config::default();
+        let paths = Paths::at(std::env::temp_dir().join("cc-legacy-args")).unwrap();
+        let acc = Account {
+            name: "Steve".into(),
+            uuid: "u".into(),
+            access_token: "t".into(),
+            expires_at: 0,
+            xuid: String::new(),
+            refresh_token: None,
+            offline: true,
+        };
+        let args = build_args(&p, &cfg, &paths, &acc);
+        let main = args.iter().position(|a| a == "net.minecraft.client.main.Main").unwrap();
+        // old versions get the library path and classpath added for them
+        assert!(args[..main].iter().any(|a| a == "-Djava.library.path=/nat"));
+        assert!(args[..main].iter().any(|a| a == "-Dlog4j2.formatMsgNoLookups=true"));
+        assert!(args[..main].iter().any(|a| a == "-Dlog4j.configurationFile=/cfg.xml"));
+        assert_eq!(
+            &args[main + 1..],
+            ["--username", "Steve", "--session", "token:t:u", "--userProperties", "{}", "--gameDir", "/g"]
+        );
+    }
+
 }
 

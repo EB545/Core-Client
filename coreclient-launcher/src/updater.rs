@@ -135,6 +135,57 @@ pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
     })
 }
 
+/// One entry for the launcher's news cards.
+#[derive(Clone, Debug)]
+pub struct NewsItem {
+    pub version: String,
+    pub title: String,
+    pub notes: String,
+    /// "2026-12-13"
+    pub date: String,
+}
+
+#[derive(Deserialize)]
+struct GhReleaseBrief {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+/// The newest `count` published releases, newest first, for the news cards.
+pub fn recent(http: &reqwest::blocking::Client, repo: &str, count: usize) -> Result<Vec<NewsItem>> {
+    let repo = normalize_repo(repo).ok_or_else(|| anyhow!("update repo should look like owner/name"))?;
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page={}", count.clamp(1, 20));
+    let resp = http
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .with_context(|| format!("checking {url}"))?;
+    if !resp.status().is_success() {
+        bail!("GitHub returned {}", resp.status());
+    }
+    let list: Vec<GhReleaseBrief> = resp.json()?;
+    Ok(list
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .take(count)
+        .map(|r| NewsItem {
+            version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
+            title: r.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| r.tag_name.clone()),
+            notes: r.body.unwrap_or_default(),
+            date: r.published_at.unwrap_or_default().chars().take(10).collect(),
+        })
+        .collect())
+}
+
 fn fetch_bytes(http: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
     let resp = http.get(url).send().with_context(|| format!("GET {url}"))?;
     if !resp.status().is_success() {

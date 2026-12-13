@@ -39,6 +39,9 @@ pub struct Config {
     pub update_repo: String,
     /// Check for and install updates when the launcher starts.
     pub auto_update: bool,
+    /// Launch plain Minecraft without Fabric or mods. Versions Fabric doesn't support (before 1.14)
+    /// always launch this way.
+    pub vanilla: bool,
 }
 
 impl Default for Config {
@@ -57,11 +60,29 @@ impl Default for Config {
             download_threads: 16,
             update_repo: String::new(),
             auto_update: true,
+            vanilla: false,
         }
     }
 }
 
 impl Config {
+    /// Game folder for the chosen version. The main version keeps the plain instance name so
+    /// existing worlds and settings stay put; every other version gets its own folder so their
+    /// mods never mix.
+    pub fn instance_for_version(&self) -> String {
+        let mc = self.minecraft_version.trim();
+        if mc == DEFAULT_MC_VERSION || mc.is_empty() {
+            self.instance.clone()
+        } else {
+            format!("{}-{}", self.instance, mc)
+        }
+    }
+
+    /// The CoreClient HUD mod is only built for 26.1.x.
+    pub fn has_coreclient_mod(&self) -> bool {
+        self.minecraft_version.trim().starts_with("26.1")
+    }
+
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config_file();
         if !file.exists() {

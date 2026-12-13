@@ -26,6 +26,8 @@ pub struct ManifestEntry {
     pub id: String,
     pub url: String,
     pub sha1: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
 }
 
 // ---------- version JSON ----------
@@ -52,9 +54,34 @@ pub struct VersionJson {
     pub java_version: Option<JavaVersion>,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
-    /// Pre-1.13 style; kept so old versions at least parse.
+    /// Pre-1.13 style: one string of game arguments.
     #[serde(default)]
     pub minecraft_arguments: Option<String>,
+    /// Mojang's log4j config (it also turns off the Log4Shell lookups on old versions).
+    #[serde(default)]
+    pub logging: Option<Logging>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Logging {
+    #[serde(default)]
+    pub client: Option<LoggingClient>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LoggingClient {
+    pub argument: String,
+    pub file: LoggingFile,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LoggingFile {
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    pub sha1: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -122,12 +149,25 @@ pub struct Library {
     pub size: Option<u64>,
     #[serde(default)]
     pub rules: Option<Vec<Rule>>,
+    /// Old versions (before 1.19): OS name -> classifier of a jar of native files to unpack.
+    #[serde(default)]
+    pub natives: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub extract: Option<Extract>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Extract {
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LibraryDownloads {
     #[serde(default)]
     pub artifact: Option<Artifact>,
+    #[serde(default)]
+    pub classifiers: Option<HashMap<String, Artifact>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -271,6 +311,12 @@ fn library_key(name: &str) -> String {
 impl Library {
     /// Where to fetch it from and where it lives on disk, if it applies to this OS.
     pub fn download(&self, libs_root: &Path) -> Result<Option<Download>> {
+        // Old natives-only entries (e.g. lwjgl-platform) have classifiers but no main jar.
+        if let Some(d) = &self.downloads
+            && d.artifact.is_none()
+        {
+            return Ok(None);
+        }
         if let Some(art) = self.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
             let rel = match &art.path {
                 Some(p) => p.clone(),
@@ -302,6 +348,65 @@ impl Library {
             executable: false,
         }))
     }
+}
+
+impl Library {
+    /// The jar of native files to unpack for this OS, for versions before 1.19.
+    pub fn native_download(&self, libs_root: &Path, os: &str, arch: &str) -> Result<Option<Download>> {
+        let Some(classifier) = self.natives.as_ref().and_then(|n| n.get(os)) else {
+            return Ok(None);
+        };
+        let bits = if arch.contains("64") || arch == "x86_64" || arch == "arm64" { "64" } else { "32" };
+        let classifier = classifier.replace("${arch}", bits);
+        let Some(art) = self
+            .downloads
+            .as_ref()
+            .and_then(|d| d.classifiers.as_ref())
+            .and_then(|c| c.get(&classifier))
+        else {
+            return Ok(None);
+        };
+        let rel = match &art.path {
+            Some(p) => p.clone(),
+            None => {
+                let base = self.name.split('@').next().unwrap_or(&self.name);
+                maven_path(&format!("{base}:{classifier}"))?
+            }
+        };
+        Ok(Some(Download {
+            url: art.url.clone(),
+            path: libs_root.join(rel),
+            sha1: art.sha1.clone(),
+            size: art.size,
+            executable: false,
+        }))
+    }
+
+    pub fn native_excludes(&self) -> Vec<String> {
+        self.extract.as_ref().map(|e| e.exclude.clone()).unwrap_or_default()
+    }
+}
+
+/// Unpack a natives jar into `dir`, skipping META-INF and the library's own excludes.
+pub fn extract_natives(jar: &Path, dir: &Path, exclude: &[String]) -> Result<()> {
+    let file = std::fs::File::open(jar).with_context(|| format!("opening {}", jar.display()))?;
+    let mut zip = zip::ZipArchive::new(file).with_context(|| format!("reading {}", jar.display()))?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let Some(name) = entry.enclosed_name() else { continue };
+        let name_str = name.to_string_lossy().replace('\\', "/");
+        if entry.is_dir()
+            || name_str.starts_with("META-INF/")
+            || exclude.iter().any(|e| name_str.starts_with(e.as_str()))
+        {
+            continue;
+        }
+        let out = dir.join(&name);
+        ensure_parent(&out)?;
+        let mut f = std::fs::File::create(&out)?;
+        std::io::copy(&mut entry, &mut f)?;
+    }
+    Ok(())
 }
 
 // ---------- merging ----------
@@ -425,6 +530,42 @@ pub fn fabric_profile(
     serde_json::from_value(v).context("parsing Fabric profile")
 }
 
+/// Minecraft releases the launcher can start, newest first: every full release from 1.8 on.
+/// Cached so the version picker works offline.
+pub fn release_versions(http: &reqwest::blocking::Client, paths: &Paths) -> Result<Vec<String>> {
+    let file = paths.versions().join("release-list.json");
+    let fresh: Result<Manifest> = net::get_json(http, VERSION_MANIFEST);
+    let list: Vec<String> = match fresh {
+        Ok(m) => {
+            let mut out = vec![];
+            for v in m.versions {
+                if v.kind != "release" {
+                    continue;
+                }
+                let stop = v.id == "1.8";
+                out.push(v.id);
+                if stop {
+                    break; // older than 1.8 needs a different asset layout
+                }
+            }
+            ensure_parent(&file)?;
+            std::fs::write(&file, serde_json::to_vec(&out)?)?;
+            out
+        }
+        Err(e) => match std::fs::read_to_string(&file) {
+            Ok(text) => serde_json::from_str(&text)?,
+            Err(_) => return Err(e.context("fetching the version list")),
+        },
+    };
+    Ok(list)
+}
+
+/// Whether Fabric has a loader for this Minecraft version (1.14 and newer).
+pub fn fabric_supports(http: &reqwest::blocking::Client, mc: &str) -> Result<bool> {
+    let list: Vec<Value> = net::get_json(http, &format!("{FABRIC_META}/versions/loader/{mc}"))?;
+    Ok(!list.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,4 +651,73 @@ mod tests {
         let d = m.libraries[0].download(Path::new("/libs")).unwrap().unwrap();
         assert_eq!(d.url, "https://maven.fabricmc.net/org/ow2/asm/asm/9.9/asm-9.9.jar");
     }
+
+    #[test]
+    fn legacy_natives() {
+        // Trimmed from Mojang's 1.8.9 version file.
+        let v: VersionJson = serde_json::from_str(
+            r#"{"id":"1.8.9","mainClass":"net.minecraft.client.main.Main",
+                "minecraftArguments":"--username ${auth_player_name} --version ${version_name} --userProperties ${user_properties}",
+                "logging":{"client":{"argument":"-Dlog4j.configurationFile=${path}",
+                    "file":{"id":"client-1.7.xml","url":"https://x/client-1.7.xml","sha1":"ab"}}},
+                "libraries":[
+                  {"name":"org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209",
+                   "natives":{"linux":"natives-linux","osx":"natives-osx","windows":"natives-windows"},
+                   "extract":{"exclude":["META-INF/"]},
+                   "downloads":{"classifiers":{
+                     "natives-windows":{"path":"org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-windows.jar","url":"https://l/w.jar","sha1":"1","size":1},
+                     "natives-linux":{"path":"p/linux.jar","url":"https://l/l.jar"}}}},
+                  {"name":"tv.twitch:twitch-platform:6.5",
+                   "natives":{"windows":"natives-windows-${arch}"},
+                   "downloads":{"classifiers":{"natives-windows-64":{"path":"t/64.jar","url":"https://t/64.jar"},
+                                               "natives-windows-32":{"path":"t/32.jar","url":"https://t/32.jar"}}}},
+                  {"name":"com.mojang:netty:1.6",
+                   "downloads":{"artifact":{"path":"com/mojang/netty/1.6/netty-1.6.jar","url":"https://l/n.jar","sha1":"2","size":2}}}
+                ]}"#,
+        )
+        .unwrap();
+        let root = Path::new("/libs");
+        // natives-only entries have no main jar to put on the classpath
+        assert!(v.libraries[0].download(root).unwrap().is_none());
+        let n = v.libraries[0].native_download(root, "windows", "x86_64").unwrap().unwrap();
+        assert!(n.url.ends_with("/w.jar"));
+        assert!(n.path.ends_with("lwjgl-platform-2.9.4-nightly-20150209-natives-windows.jar"));
+        assert_eq!(v.libraries[0].native_excludes(), vec!["META-INF/".to_string()]);
+        // ${arch} picks the 64-bit jar on 64-bit systems
+        let t = v.libraries[1].native_download(root, "windows", "x86_64").unwrap().unwrap();
+        assert!(t.url.ends_with("/64.jar"));
+        assert!(v.libraries[1].native_download(root, "osx", "x86_64").unwrap().is_none());
+        // ordinary libraries are unchanged
+        assert!(v.libraries[2].download(root).unwrap().unwrap().url.ends_with("/n.jar"));
+        assert!(v.libraries[2].native_download(root, "windows", "x86_64").unwrap().is_none());
+        assert_eq!(v.logging.unwrap().client.unwrap().file.id, "client-1.7.xml");
+    }
+
+    #[test]
+    fn natives_are_unpacked_without_meta_inf() {
+        let dir = std::env::temp_dir().join(format!("cc-natives-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("n.jar");
+        {
+            let f = std::fs::File::create(&jar).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let o = zip::write::SimpleFileOptions::default();
+            use std::io::Write;
+            z.start_file("lwjgl64.dll", o).unwrap();
+            z.write_all(b"dll").unwrap();
+            z.start_file("META-INF/MANIFEST.MF", o).unwrap();
+            z.write_all(b"m").unwrap();
+            z.start_file("skipme/x.txt", o).unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let out = dir.join("out");
+        extract_natives(&jar, &out, &["skipme/".to_string()]).unwrap();
+        assert_eq!(std::fs::read(out.join("lwjgl64.dll")).unwrap(), b"dll");
+        assert!(!out.join("META-INF").exists());
+        assert!(!out.join("skipme").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
