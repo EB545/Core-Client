@@ -21,19 +21,20 @@ use crate::{launch, net, sysinfo, updater};
 
 // ---------- palette ----------
 
-const BG: Color32 = Color32::from_rgb(14, 16, 20);
-const CARD: Color32 = Color32::from_rgb(23, 26, 32);
-const CARD_HOVER: Color32 = Color32::from_rgb(31, 35, 43);
-const BORDER: Color32 = Color32::from_rgb(38, 43, 53);
-const TEXT: Color32 = Color32::from_rgb(232, 234, 240);
-const MUTED: Color32 = Color32::from_rgb(140, 148, 166);
-const ACCENT: Color32 = Color32::from_rgb(242, 140, 56);
-const ACCENT_HOT: Color32 = Color32::from_rgb(246, 160, 92);
-const GOOD: Color32 = Color32::from_rgb(76, 195, 138);
-const BAD: Color32 = Color32::from_rgb(229, 83, 75);
-const RAIL: Color32 = Color32::from_rgb(12, 13, 17);
-const PANEL: Color32 = Color32::from_rgb(20, 22, 28);
-const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(48, 28, 11, 48);
+const BG: Color32 = Color32::from_rgb(16, 17, 19);
+const CARD: Color32 = Color32::from_rgb(24, 25, 28);
+const CARD_HOVER: Color32 = Color32::from_rgb(31, 32, 36);
+const BORDER: Color32 = Color32::from_rgb(38, 40, 44);
+const TEXT: Color32 = Color32::from_rgb(236, 237, 239);
+const MUTED: Color32 = Color32::from_rgb(140, 143, 150);
+/// The one accent: a calm blue, used for the launch button and whatever is selected.
+const ACCENT: Color32 = Color32::from_rgb(76, 139, 245);
+const ACCENT_HOT: Color32 = Color32::from_rgb(102, 158, 248);
+const GOOD: Color32 = Color32::from_rgb(74, 180, 120);
+const BAD: Color32 = Color32::from_rgb(220, 80, 72);
+const RAIL: Color32 = Color32::from_rgb(12, 13, 14);
+const PANEL: Color32 = Color32::from_rgb(22, 23, 26);
+const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(9, 17, 29, 30);
 
 fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
@@ -249,7 +250,7 @@ fn apply_theme(ctx: &egui::Context) {
     *v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = CARD;
-    v.extreme_bg_color = Color32::from_rgb(12, 13, 17);
+    v.extreme_bg_color = Color32::from_rgb(12, 13, 14);
     v.faint_bg_color = CARD;
     v.hyperlink_color = ACCENT_HOT;
     v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
@@ -267,11 +268,11 @@ fn apply_theme(ctx: &egui::Context) {
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.weak_bg_fill = CARD_HOVER;
-    v.widgets.inactive.bg_fill = Color32::from_rgb(48, 54, 66);
+    v.widgets.inactive.bg_fill = Color32::from_rgb(44, 46, 51);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 45, 56);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(38, 40, 45);
     v.widgets.hovered.bg_fill = ACCENT_HOT;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(60, 67, 82));
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(62, 65, 72));
     v.widgets.active.weak_bg_fill = ACCENT;
     v.widgets.active.bg_fill = ACCENT;
     ctx.set_global_style(style);
@@ -375,7 +376,7 @@ fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(11), lerp_color(Color32::from_rgb(52, 56, 78), ACCENT, t));
+    p.rect_filled(rect, CornerRadius::same(11), lerp_color(Color32::from_rgb(52, 54, 60), ACCENT, t));
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
     p.circle_filled(Pos2::new(x, rect.center().y), 8.0, Color32::WHITE);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -384,7 +385,7 @@ fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 fn progress_bar(ui: &mut egui::Ui, frac: Option<f32>, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(40, 44, 54));
+    p.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(44, 46, 51));
     let frac = match frac {
         Some(f) => f.clamp(0.0, 1.0),
         None => {
@@ -1122,7 +1123,7 @@ impl App {
         let mut open_log = false;
         let mut bar = |ui: &mut egui::Ui, edge: Color32, text: &str, actions: bool| {
             let resp = egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(24, 27, 34, 245))
+                .fill(Color32::from_rgba_unmultiplied(26, 27, 30, 245))
                 .stroke(Stroke::new(1.0, BORDER))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin { left: 16, right: 10, top: 10, bottom: 10 })
@@ -1397,8 +1398,8 @@ impl App {
             p.rect_filled(rect, CornerRadius::same(16), CARD);
         }
         // Soft darkening so the button pops, stronger at the bottom.
-        p.rect_filled(rect, CornerRadius::same(16), Color32::from_rgba_unmultiplied(8, 10, 14, 70));
-        let shade = |a: u8| Color32::from_rgba_unmultiplied(8, 10, 14, a);
+        p.rect_filled(rect, CornerRadius::same(16), Color32::from_rgba_unmultiplied(10, 11, 12, 90));
+        let shade = |a: u8| Color32::from_rgba_unmultiplied(10, 11, 12, a);
         let lower = Rect::from_min_max(Pos2::new(rect.left(), rect.center().y), rect.max);
         gradient_rect(&p, lower.shrink2(Vec2::new(0.0, 0.0)), shade(0), shade(0), shade(150), shade(150));
         p.rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
@@ -1413,16 +1414,15 @@ impl App {
         let main_resp = ui.interact(main, ui.scope_id().with("launch"), if enabled { Sense::click() } else { Sense::hover() });
         let drop_resp = ui.interact(drop, ui.scope_id().with("launch_drop"), if self.busy { Sense::hover() } else { Sense::click() });
 
-        let base = if self.running { BAD } else if !enabled { Color32::from_rgb(70, 74, 84) } else { ACCENT };
-        let hot = if self.running { Color32::from_rgb(240, 110, 100) } else { ACCENT_HOT };
-        p.rect_filled(btn.translate(Vec2::new(0.0, 4.0)), CornerRadius::same(14), Color32::from_rgba_unmultiplied(0, 0, 0, 90));
+        let base = if self.running { BAD } else if !enabled { Color32::from_rgb(64, 66, 72) } else { ACCENT };
+        let hot = if self.running { Color32::from_rgb(232, 104, 96) } else { ACCENT_HOT };
         p.rect_filled(main, CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, if main_resp.hovered() && enabled { hot } else { base });
         p.rect_filled(drop, CornerRadius { nw: 0, sw: 0, ne: 14, se: 14 }, if drop_resp.hovered() && !self.busy { hot } else { base });
         p.line_segment(
             [Pos2::new(drop.left(), drop.top() + 12.0), Pos2::new(drop.left(), drop.bottom() - 12.0)],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 60)),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
         );
-        let fg = Color32::from_rgb(24, 14, 6);
+        let fg = Color32::WHITE;
         let title = if self.running {
             "STOP GAME"
         } else if self.busy {
@@ -1436,7 +1436,7 @@ impl App {
             Align2::CENTER_CENTER,
             self.version_label(),
             semibold(12.0),
-            Color32::from_rgba_unmultiplied(24, 14, 6, 200),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 190),
         );
         icon(&p, Icon::Chevron, Rect::from_center_size(drop.center(), Vec2::splat(16.0)), fg);
 
@@ -1470,7 +1470,7 @@ impl App {
         // Settings cog in the corner.
         let cog = Rect::from_min_size(rect.right_bottom() - Vec2::new(46.0, 46.0), Vec2::splat(32.0));
         let cog_resp = ui.interact(cog, ui.scope_id().with("hero_cog"), Sense::click());
-        p.rect_filled(cog, CornerRadius::same(8), Color32::from_rgba_unmultiplied(10, 12, 16, if cog_resp.hovered() { 230 } else { 170 }));
+        p.rect_filled(cog, CornerRadius::same(8), Color32::from_rgba_unmultiplied(12, 13, 14, if cog_resp.hovered() { 230 } else { 170 }));
         icon(&p, Icon::Gear, cog.shrink(8.0), TEXT);
         if cog_resp.on_hover_text("Launch settings").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.page = Page::Settings;
@@ -1480,7 +1480,7 @@ impl App {
         let badge_text = if self.cfg.has_coreclient_mod() && !self.cfg.vanilla { "CoreClient HUD on" } else { "No CoreClient HUD on this version" };
         let g = p.layout_no_wrap(badge_text.into(), semibold(11.5), TEXT);
         let badge = Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), g.size() + Vec2::new(18.0, 10.0));
-        p.rect_filled(badge, CornerRadius::same(8), Color32::from_rgba_unmultiplied(10, 12, 16, 180));
+        p.rect_filled(badge, CornerRadius::same(8), Color32::from_rgba_unmultiplied(12, 13, 14, 180));
         p.circle_filled(Pos2::new(badge.left() + 9.0, badge.center().y), 3.0, if self.cfg.has_coreclient_mod() && !self.cfg.vanilla { GOOD } else { MUTED });
         p.galley(Pos2::new(badge.left() + 15.0, badge.top() + 5.0), g, TEXT);
 
@@ -1498,7 +1498,7 @@ impl App {
             .fixed_pos(at)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(26, 29, 36))
+                    .fill(Color32::from_rgb(26, 27, 30))
                     .stroke(Stroke::new(1.0, BORDER))
                     .corner_radius(CornerRadius::same(12))
                     .inner_margin(Margin::same(8))
@@ -1646,7 +1646,7 @@ impl App {
             for (k, what) in keys {
                 ui.horizontal(|ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(36, 40, 50))
+                        .fill(Color32::from_rgb(34, 36, 40))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::symmetric(8, 3))
                         .show(ui, |ui| {
@@ -1750,50 +1750,43 @@ impl App {
     }
 }
 
-/// One news card: a colored banner with the version, then the title, date and first note line.
+/// One news card: version pill, title, date and the first line of the notes. Flat, no banner.
 fn news_card(ui: &mut egui::Ui, item: &updater::NewsItem, width: f32, index: usize) -> egui::Response {
-    let height = 176.0;
+    let height = 112.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let p = ui.painter().with_clip_rect(rect);
-    p.rect_filled(rect, CornerRadius::same(14), if resp.hovered() { CARD_HOVER } else { CARD });
+    p.rect_filled(rect, CornerRadius::same(12), if resp.hovered() { CARD_HOVER } else { CARD });
+    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
 
-    // Banner: a two-tone diagonal made from the accent, different per card.
-    let banner = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 96.0));
-    let palettes = [
-        (Color32::from_rgb(242, 140, 56), Color32::from_rgb(160, 62, 88)),
-        (Color32::from_rgb(88, 110, 220), Color32::from_rgb(52, 42, 120)),
-        (Color32::from_rgb(56, 176, 140), Color32::from_rgb(24, 84, 110)),
-        (Color32::from_rgb(200, 84, 160), Color32::from_rgb(84, 40, 120)),
-    ];
-    let (a, b) = palettes[index % palettes.len()];
-    p.rect_filled(banner, CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 }, b);
-    p.add(egui::Shape::convex_polygon(
-        vec![banner.left_top(), Pos2::new(banner.left() + banner.width() * 0.62, banner.top()), Pos2::new(banner.left() + banner.width() * 0.38, banner.bottom()), banner.left_bottom()],
-        a,
-        Stroke::NONE,
-    ));
-    // Little stacked "blocks" for texture.
-    for i in 0..5 {
-        let s = 12.0 + i as f32 * 4.0;
-        let r = Rect::from_min_size(Pos2::new(banner.right() - 30.0 - i as f32 * 22.0, banner.bottom() - s - 8.0), Vec2::splat(s));
-        p.rect_filled(r, CornerRadius::same(3), Color32::from_rgba_unmultiplied(255, 255, 255, 18 + i * 6));
+    let x = rect.left() + 16.0;
+    let mut y = rect.top() + 16.0;
+    // Version pill; the newest release gets the accent.
+    let pill_col = if index == 0 { ACCENT } else { MUTED };
+    let g = p.layout_no_wrap(format!("v{}", item.version), semibold(11.5), pill_col);
+    let pill = Rect::from_min_size(Pos2::new(x, y), g.size() + Vec2::new(14.0, 6.0));
+    p.rect_filled(pill, CornerRadius::same(6), pill_col.gamma_multiply(0.16));
+    p.galley(Pos2::new(pill.left() + 7.0, pill.top() + 3.0), g, pill_col);
+    if !item.date.is_empty() {
+        p.text(
+            Pos2::new(rect.right() - 16.0, pill.center().y),
+            Align2::RIGHT_CENTER,
+            &item.date,
+            FontId::proportional(12.0),
+            MUTED,
+        );
     }
-    p.text(banner.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, format!("v{}", item.version), bold(30.0), Color32::WHITE);
+    y = pill.bottom() + 10.0;
 
-    let mut y = banner.bottom() + 12.0;
-    let title = p.layout(item.title.clone(), semibold(14.0), TEXT, width - 28.0);
-    let title_h = title.size().y.min(36.0);
-    p.galley(Pos2::new(rect.left() + 14.0, y), title, TEXT);
-    y += title_h + 4.0;
+    let title = p.layout_no_wrap(item.title.clone(), semibold(15.0), TEXT);
+    p.galley(Pos2::new(x, y), title, TEXT);
+    y += 22.0;
     let first = item
         .notes
         .lines()
         .map(|l| l.trim_start_matches(['#', '*', '-', ' ']).trim())
         .find(|l| !l.is_empty())
         .unwrap_or("");
-    let meta = if item.date.is_empty() { first.to_string() } else if first.is_empty() { item.date.clone() } else { format!("{} · {}", item.date, first) };
-    let g = p.layout_no_wrap(meta, FontId::proportional(12.0), MUTED);
-    p.galley(Pos2::new(rect.left() + 14.0, y), g, MUTED);
-    p.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+    let g = p.layout(first.to_string(), FontId::proportional(12.5), MUTED, width - 32.0);
+    p.galley(Pos2::new(x, y), g, MUTED);
     resp
 }
