@@ -12,28 +12,35 @@ import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import dev.gargclient.GargConfig;
 import dev.gargclient.module.HudModule;
 import dev.gargclient.module.Modules;
 
 /**
- * The Right Shift menu: turn modules on and off, change settings, or open the HUD layout editor.
- * Everything is drawn by hand so it can look like a client menu rather than a vanilla options screen.
+ * The Right Shift menu. A see-through panel over the world: MODS / SETTINGS tabs, colored category chips,
+ * search, and a grid of module tiles (icon, name, gear). Tile borders are green when a module is on and red
+ * when it is off. Click a tile to toggle it, click its gear for options.
  */
 public final class ModMenuScreen extends Screen {
-	// Palette
-	private static final int DIM = 0x99000000;
-	private static final int PANEL = 0xF2121318;
-	private static final int SIDEBAR = 0xF20C0D11;
-	private static final int CARD = 0xFF1A1C23;
-	private static final int CARD_HOVER = 0xFF22252E;
-	private static final int LINE = 0xFF2A2D36;
-	private static final int TEXT = 0xFFEDEEF2;
-	private static final int MUTED = 0xFF8B909C;
-	private static final int OFF = 0xFF3A3E49;
+	// Palette (ARGB). Translucent so the world shows through, like an in-game overlay.
+	private static final int PANEL = 0xC0101216;
+	private static final int HEADER = 0xD00B0C0F;
+	private static final int SIDE = 0x9008090C;
+	private static final int TILE = 0x70202228;
+	private static final int TILE_HOVER = 0x90303440;
+	private static final int LINE = 0x60FFFFFF;
+	private static final int DIVIDER = 0x30FFFFFF;
+	private static final int TEXT = 0xFFE8E9EE;
+	private static final int MUTED = 0xFF9095A0;
+	private static final int ON = 0xFF3FBF6A;
+	private static final int OFF = 0xFFC4424A;
 
 	private static final String[] CATEGORIES = {"All", "Combat", "Player", "World", "Info"};
+	private static final int[] CATEGORY_COLORS = {0xFF4A8FE0, 0xFFD9534F, 0xFF3FBF6A, 0xFF2BB3A5, 0xFF7A6FE0};
 
 	private static final int[] ACCENTS = {0xFF55FFFF, 0xFFF28C38, 0xFFA678FF, 0xFF4ADE80, 0xFFFF5C5C, 0xFFFF6FB5, 0xFFFFD34D};
 	private static final String[] ACCENT_NAMES = {"Cyan", "Orange", "Purple", "Green", "Red", "Pink", "Gold"};
@@ -42,7 +49,7 @@ public final class ModMenuScreen extends Screen {
 	private static final int[] BG_ALPHAS = {0x00, 0x40, 0x6F, 0xA0, 0xD0};
 	private static final String[] BG_NAMES = {"Off", "Light", "Normal", "Dark", "Solid"};
 
-	private enum Tab { MODULES, SETTINGS }
+	private enum Tab { MODS, SETTINGS }
 
 	/** A clickable rectangle collected while drawing. */
 	private record Hit(int x, int y, int w, int h, Runnable action) {
@@ -52,71 +59,109 @@ public final class ModMenuScreen extends Screen {
 	}
 
 	private final List<Hit> hits = new ArrayList<>();
-	private final Map<String, Float> knobs = new HashMap<>();
-	private final long openedAt = System.currentTimeMillis();
+	private final Map<String, ItemStack> icons = new HashMap<>();
 
-	private static Tab tab = Tab.MODULES;
-	private static String category = "All";
+	private static Tab tab = Tab.MODS;
+	private static int category;
 	private String search = "";
 	private boolean searchFocused;
 	private double scroll;
 	private int maxScroll;
 	private long resetArmedAt;
+	/** Module whose gear was clicked, shown as a small options box. */
+	private HudModule options;
 
-	// Content area of the current frame, for scrolling.
-	private int listX;
-	private int listY;
-	private int listW;
-	private int listH;
+	private int gridX;
+	private int gridY;
+	private int gridW;
+	private int gridH;
 
 	public ModMenuScreen() {
 		super(Component.translatable("coreclient.menu.title"));
 	}
 
+	// ---------------------------------------------------------------------
+	// Drawing
+
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
 		super.extractRenderState(g, mouseX, mouseY, delta);
 		hits.clear();
-		GargConfig cfg = GargConfig.get();
-		int accent = cfg.accentColor;
 
-		float open = Math.min(1f, (System.currentTimeMillis() - openedAt) / 140f);
-		g.fill(0, 0, this.width, this.height, scaleAlpha(DIM, open));
-
-		int pw = Math.min(460, this.width - 20);
-		int ph = Math.min(300, this.height - 20);
+		int pw = Math.min(500, this.width - 16);
+		int ph = Math.min(300, this.height - 16);
 		int px = (this.width - pw) / 2;
-		int py = (this.height - ph) / 2 + (int) ((1f - open) * 8);
-		int side = 104;
+		int py = (this.height - ph) / 2;
+		int headerH = 28;
+		int sideW = Math.min(112, pw / 4);
 
-		// Panel + sidebar
 		g.fill(px, py, px + pw, py + ph, PANEL);
-		g.fill(px, py, px + side, py + ph, SIDEBAR);
-		g.outline(px - 1, py - 1, pw + 2, ph + 2, LINE);
-		g.fill(px + side, py, px + side + 1, py + ph, LINE);
+		g.fill(px, py, px + pw, py + headerH, HEADER);
+		g.fill(px, py + headerH, px + pw, py + headerH + 1, DIVIDER);
 
-		// Logo
-		int lx = px + 12;
-		int ly = py + 12;
-		g.fill(lx, ly, lx + 12, ly + 12, accent);
-		g.text(this.font, "C", lx + 3, ly + 2, 0xFF0C0D11, false);
-		g.text(this.font, "CORE", lx + 17, ly + 2, TEXT, false);
-		g.text(this.font, "CLIENT", lx + 17 + this.font.width("CORE"), ly + 2, accent, false);
+		// Wordmark
+		int accent = GargConfig.get().accentColor;
+		int lx = px + 10;
+		int ly = py + 10;
+		g.outline(lx, ly - 2, 12, 12, accent);
+		g.fill(lx + 3, ly + 1, lx + 9, ly + 7, accent);
+		spaced(g, "CORE", lx + 18, ly, TEXT, 1);
+		spaced(g, "CLIENT", lx + 18 + spacedWidth("CORE", 1) + 3, ly, accent, 1);
 
-		// Navigation
-		int ny = py + 40;
-		ny = navItem(g, px, ny, side, "Modules", tab == Tab.MODULES, mouseX, mouseY, () -> {
-			tab = Tab.MODULES;
-			scroll = 0;
+		// Tabs
+		int tx = px + sideW + 40;
+		tx = tabButton(g, tx, py + 6, "MODS", tab == Tab.MODS, mouseX, mouseY, () -> {
+			tab = Tab.MODS;
+			options = null;
 		});
-		ny = navItem(g, px, ny, side, "Settings", tab == Tab.SETTINGS, mouseX, mouseY, () -> {
+		tabButton(g, tx + 4, py + 6, "SETTINGS", tab == Tab.SETTINGS, mouseX, mouseY, () -> {
 			tab = Tab.SETTINGS;
-			scroll = 0;
+			options = null;
 			searchFocused = false;
 		});
-		ny += 6;
-		ny = navItem(g, px, ny, side, "Edit HUD layout", false, mouseX, mouseY,
-				() -> this.minecraft.setScreen(new HudEditorScreen(this)));
+
+		// Close
+		int cx = px + pw - 22;
+		boolean closeHover = inside(mouseX, mouseY, cx, py + 6, 16, 16);
+		g.fill(cx, py + 6, cx + 16, py + 22, closeHover ? 0x60FFFFFF : 0x30FFFFFF);
+		g.outline(cx, py + 6, 16, 16, LINE);
+		g.centeredText(this.font, "x", cx + 8, py + 9, TEXT);
+		hits.add(new Hit(cx, py + 6, 16, 16, this::onClose));
+
+		// Sidebar
+		int sy = py + headerH + 1;
+		g.fill(px, sy, px + sideW, py + ph, SIDE);
+		g.fill(px + sideW, sy, px + sideW + 1, py + ph, DIVIDER);
+		drawSidebar(g, px, sy, sideW, py + ph - sy, mouseX, mouseY);
+
+		int cx0 = px + sideW + 10;
+		int cy0 = sy + 8;
+		int cw = pw - sideW - 20;
+		int ch = py + ph - cy0 - 8;
+		if (tab == Tab.MODS) {
+			drawMods(g, cx0, cy0, cw, ch, mouseX, mouseY);
+		} else {
+			drawSettings(g, cx0, cy0, cw, mouseX, mouseY);
+		}
+
+		if (options != null) {
+			drawOptions(g, mouseX, mouseY);
+		}
+	}
+
+	private void drawSidebar(GuiGraphicsExtractor g, int x, int y, int w, int h, int mouseX, int mouseY) {
+		GargConfig cfg = GargConfig.get();
+		spaced(g, "QUICK", x + 8, y + 8, MUTED, 1);
+		int ry = y + 20;
+		ry = quickRow(g, x, ry, w, "Toggle sprint", cfg.toggleSprint, mouseX, mouseY, () -> {
+			cfg.toggleSprint = !cfg.toggleSprint;
+			if (!cfg.toggleSprint) {
+				cfg.sprintToggled = false;
+			}
+		});
+		ry = quickRow(g, x, ry, w, "Smooth zoom", cfg.smoothZoom, mouseX, mouseY, () -> cfg.smoothZoom = !cfg.smoothZoom);
+		ry = quickRow(g, x, ry, w, "Backgrounds", cfg.background, mouseX, mouseY, () -> cfg.background = !cfg.background);
+		quickRow(g, x, ry, w, "Text shadow", cfg.textShadow, mouseX, mouseY, () -> cfg.textShadow = !cfg.textShadow);
 
 		int on = 0;
 		for (HudModule m : Modules.ALL) {
@@ -124,33 +169,49 @@ public final class ModMenuScreen extends Screen {
 				on++;
 			}
 		}
-		String count = on + " / " + Modules.ALL.size() + " on";
-		g.text(this.font, count, px + 12, py + ph - 34, MUTED, false);
-		button(g, px + 10, py + ph - 22, side - 20, 14, "Done", true, mouseX, mouseY, this::onClose);
+		String count = on + " of " + Modules.ALL.size() + " mods on";
+		g.text(this.font, count, x + 8, y + h - 40, MUTED, false);
 
-		int cx = px + side + 12;
-		int cw = pw - side - 24;
-		if (tab == Tab.MODULES) {
-			drawModules(g, cx, py + 10, cw, ph - 20, mouseX, mouseY, delta);
-		} else {
-			drawSettings(g, cx, py + 10, cw, ph - 20, mouseX, mouseY);
-		}
+		// Edit HUD layout: the one filled button in the menu.
+		int bx = x + 6;
+		int by = y + h - 26;
+		int bw = w - 12;
+		boolean hover = inside(mouseX, mouseY, bx, by, bw, 18);
+		g.fill(bx, by, bx + bw, by + 18, hover ? lighten(cfg.accentColor) : darken(cfg.accentColor));
+		g.outline(bx, by, bw, 18, cfg.accentColor);
+		spacedCentered(g, "EDIT HUD LAYOUT", bx + bw / 2, by + 5, 0xFFFFFFFF, 1);
+		hits.add(new Hit(bx, by, bw, 18, () -> this.minecraft.setScreen(new HudEditorScreen(this))));
 	}
 
-	// ---- Modules tab ----
+	private int quickRow(GuiGraphicsExtractor g, int x, int y, int w, String label, boolean value,
+			int mouseX, int mouseY, Runnable action) {
+		boolean hover = inside(mouseX, mouseY, x + 4, y, w - 8, 16);
+		if (hover) {
+			g.fill(x + 4, y, x + w - 4, y + 16, 0x20FFFFFF);
+		}
+		g.text(this.font, label, x + 8, y + 4, TEXT, false);
+		int dot = value ? ON : OFF;
+		g.fill(x + w - 14, y + 5, x + w - 8, y + 11, dot);
+		hits.add(new Hit(x + 4, y, w - 8, 16, () -> {
+			action.run();
+			GargConfig.get().save();
+		}));
+		return y + 17;
+	}
 
-	private void drawModules(GuiGraphicsExtractor g, int x, int y, int w, int h, int mouseX, int mouseY, float delta) {
-		GargConfig cfg = GargConfig.get();
-
+	private void drawMods(GuiGraphicsExtractor g, int x, int y, int w, int h, int mouseX, int mouseY) {
 		// Category chips
 		int cx = x;
-		for (String c : CATEGORIES) {
-			int cw = this.font.width(c) + 12;
-			boolean active = c.equals(category);
+		for (int i = 0; i < CATEGORIES.length; i++) {
+			String label = CATEGORIES[i].toUpperCase(Locale.ROOT);
+			int cw = spacedWidth(label, 1) + 12;
+			int color = CATEGORY_COLORS[i];
+			boolean active = i == category;
 			boolean hover = inside(mouseX, mouseY, cx, y, cw, 14);
-			g.fill(cx, y, cx + cw, y + 14, active ? cfg.accentColor : hover ? CARD_HOVER : CARD);
-			g.text(this.font, c, cx + 6, y + 3, active ? 0xFF0C0D11 : TEXT, false);
-			String chosen = c;
+			g.fill(cx, y, cx + cw, y + 14, active ? color : withAlpha(color, hover ? 0x60 : 0x35));
+			g.outline(cx, y, cw, 14, active ? lighten(color) : withAlpha(color, 0xC0));
+			spaced(g, label, cx + 6, y + 3, active ? 0xFFFFFFFF : lighten(color), 1);
+			int chosen = i;
 			hits.add(new Hit(cx, y, cw, 14, () -> {
 				category = chosen;
 				scroll = 0;
@@ -158,101 +219,144 @@ public final class ModMenuScreen extends Screen {
 			cx += cw + 4;
 		}
 
-		// Search box
-		int sw = Math.max(70, Math.min(120, x + w - cx - 4));
-		int sx = x + w - sw;
-		g.fill(sx, y, sx + sw, y + 14, searchFocused ? CARD_HOVER : CARD);
-		g.outline(sx, y, sw, 14, searchFocused ? cfg.accentColor : LINE);
-		boolean caret = searchFocused && (System.currentTimeMillis() / 500) % 2 == 0;
-		String shown = search.isEmpty() && !searchFocused ? "Search…" : search + (caret ? "_" : "");
-		shown = this.font.plainSubstrByWidth(shown, sw - 8);
-		g.text(this.font, shown, sx + 4, y + 3, search.isEmpty() && !searchFocused ? MUTED : TEXT, false);
-		hits.add(new Hit(sx, y, sw, 14, () -> searchFocused = true));
+		// Search
+		int sx = cx + 4;
+		int sw = x + w - sx;
+		if (sw >= 50) {
+			g.fill(sx, y, sx + sw, y + 14, searchFocused ? 0x60000000 : 0x40000000);
+			g.outline(sx, y, sw, 14, searchFocused ? GargConfig.get().accentColor : LINE);
+			boolean caret = searchFocused && (System.currentTimeMillis() / 500) % 2 == 0;
+			String shown = search.isEmpty() && !searchFocused ? "search..." : search + (caret ? "_" : "");
+			g.text(this.font, this.font.plainSubstrByWidth(shown, sw - 8), sx + 4, y + 3,
+					search.isEmpty() && !searchFocused ? MUTED : TEXT, false);
+			hits.add(new Hit(sx, y, sw, 14, () -> searchFocused = true));
+		}
 
-		// Module cards
-		List<HudModule> shownMods = new ArrayList<>();
+		// Tiles
+		List<HudModule> list = new ArrayList<>();
 		String q = search.toLowerCase(Locale.ROOT).trim();
 		for (HudModule m : Modules.ALL) {
-			if (!category.equals("All") && !category.equals(m.category())) {
+			if (category != 0 && !CATEGORIES[category].equals(m.category())) {
 				continue;
 			}
 			if (!q.isEmpty() && !m.name.toLowerCase(Locale.ROOT).contains(q)
 					&& !m.description().toLowerCase(Locale.ROOT).contains(q)) {
 				continue;
 			}
-			shownMods.add(m);
+			list.add(m);
 		}
 
-		listX = x;
-		listY = y + 22;
-		listW = w;
-		listH = h - 22;
-		int cols = w >= 300 ? 2 : 1;
+		gridX = x;
+		gridY = y + 22;
+		gridW = w - 6;
+		gridH = h - 22;
+		int cols = gridW >= 330 ? 3 : 2;
 		int gap = 6;
-		int cardW = (w - gap * (cols - 1)) / cols;
-		int cardH = 36;
-		int rows = (shownMods.size() + cols - 1) / cols;
-		int contentH = rows * (cardH + gap) - gap;
-		maxScroll = Math.max(0, contentH - listH);
+		int tileW = (gridW - gap * (cols - 1)) / cols;
+		int tileH = 26;
+		int rows = (list.size() + cols - 1) / cols;
+		int contentH = rows * (tileH + gap) - gap;
+		maxScroll = Math.max(0, contentH - gridH);
 		scroll = Math.max(0, Math.min(scroll, maxScroll));
 
-		if (shownMods.isEmpty()) {
-			g.text(this.font, "No modules match.", listX, listY + 4, MUTED, false);
+		if (list.isEmpty()) {
+			g.text(this.font, "No mods match.", gridX, gridY + 4, MUTED, false);
 			return;
 		}
 
-		g.enableScissor(listX, listY, listX + listW, listY + listH);
-		for (int i = 0; i < shownMods.size(); i++) {
-			HudModule m = shownMods.get(i);
-			int col = i % cols;
-			int row = i / cols;
-			int bx = listX + col * (cardW + gap);
-			int by = listY + row * (cardH + gap) - (int) scroll;
-			if (by + cardH < listY || by > listY + listH) {
+		g.enableScissor(gridX, gridY, gridX + gridW, gridY + gridH);
+		boolean mouseInGrid = inside(mouseX, mouseY, gridX, gridY, gridW, gridH) && options == null;
+		for (int i = 0; i < list.size(); i++) {
+			HudModule m = list.get(i);
+			int tx = gridX + (i % cols) * (tileW + gap);
+			int ty = gridY + (i / cols) * (tileH + gap) - (int) scroll;
+			if (ty + tileH < gridY || ty > gridY + gridH) {
 				continue;
 			}
-			boolean visibleHover = inside(mouseX, mouseY, listX, listY, listW, listH);
-			boolean hover = visibleHover && inside(mouseX, mouseY, bx, by, cardW, cardH);
-			g.fill(bx, by, bx + cardW, by + cardH, hover ? CARD_HOVER : CARD);
-			if (m.state.enabled) {
-				g.fill(bx, by, bx + 2, by + cardH, cfg.accentColor);
-			}
-			int textW = cardW - 44;
-			g.text(this.font, this.font.plainSubstrByWidth(m.name, textW), bx + 9, by + 7, TEXT, false);
-			String desc = m.description().isEmpty() ? m.category() : m.description();
-			g.text(this.font, this.font.plainSubstrByWidth(desc, textW), bx + 9, by + 20, MUTED, false);
-			toggle(g, bx + cardW - 30, by + (cardH - 10) / 2, m.id, m.state.enabled, delta);
+			int gearX = tx + tileW - 20;
+			boolean hoverTile = mouseInGrid && inside(mouseX, mouseY, tx, ty, tileW - 20, tileH);
+			boolean hoverGear = mouseInGrid && inside(mouseX, mouseY, gearX, ty, 20, tileH);
 
-			// Only clickable where the card is inside the visible list.
-			int top = Math.max(by, listY);
-			int bottom = Math.min(by + cardH, listY + listH);
+			g.fill(tx, ty, tx + tileW, ty + tileH, hoverTile || hoverGear ? TILE_HOVER : TILE);
+			int border = m.state.enabled ? ON : OFF;
+			g.outline(tx, ty, tileW, tileH, hoverTile ? lighten(border) : border);
+
+			g.item(icon(m), tx + 5, ty + 5);
+			String name = this.font.plainSubstrByWidth(m.name, tileW - 52);
+			g.text(this.font, name, tx + 25, ty + 9, m.state.enabled ? TEXT : MUTED, false);
+
+			// Gear, separated by a thin line
+			g.fill(gearX, ty + 5, gearX + 1, ty + tileH - 5, DIVIDER);
+			gear(g, gearX + 10, ty + tileH / 2, hoverGear ? 0xFFFFFFFF : MUTED);
+
+			int top = Math.max(ty, gridY);
+			int bottom = Math.min(ty + tileH, gridY + gridH);
 			if (bottom > top) {
-				hits.add(new Hit(bx, top, cardW, bottom - top, () -> {
+				hits.add(new Hit(tx, top, tileW - 20, bottom - top, () -> {
 					m.state.enabled = !m.state.enabled;
 					GargConfig.get().save();
 				}));
+				hits.add(new Hit(gearX, top, 20, bottom - top, () -> options = m));
 			}
 		}
 		g.disableScissor();
 
-		// Scrollbar
 		if (maxScroll > 0) {
-			int trackX = listX + listW + 4;
-			int thumbH = Math.max(16, listH * listH / (contentH));
-			int thumbY = listY + (int) ((listH - thumbH) * (scroll / maxScroll));
-			g.fill(trackX, listY, trackX + 2, listY + listH, LINE);
-			g.fill(trackX, thumbY, trackX + 2, thumbY + thumbH, cfg.accentColor);
+			int trackX = gridX + gridW + 3;
+			int thumbH = Math.max(14, gridH * gridH / contentH);
+			int thumbY = gridY + (int) ((gridH - thumbH) * (scroll / maxScroll));
+			g.fill(trackX, gridY, trackX + 2, gridY + gridH, DIVIDER);
+			g.fill(trackX, thumbY, trackX + 2, thumbY + thumbH, LINE);
 		}
 	}
 
-	// ---- Settings tab ----
+	/** Small box for one module: on/off, reset its position, or jump to the layout editor. */
+	private void drawOptions(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+		HudModule m = options;
+		int w = 170;
+		int h = 92;
+		int x = (this.width - w) / 2;
+		int y = (this.height - h) / 2;
+		// Clicking outside closes it (added first, so the box's own hits win).
+		hits.add(new Hit(0, 0, this.width, this.height, () -> options = null));
+		g.fill(0, 0, this.width, this.height, 0x50000000);
+		g.fill(x, y, x + w, y + h, 0xF0121418);
+		g.outline(x, y, w, h, m.state.enabled ? ON : OFF);
+		hits.add(new Hit(x, y, w, h, () -> { }));
 
-	private void drawSettings(GuiGraphicsExtractor g, int x, int y, int w, int h, int mouseX, int mouseY) {
+		g.item(icon(m), x + 8, y + 7);
+		g.text(this.font, m.name, x + 28, y + 7, TEXT, false);
+		g.text(this.font, this.font.plainSubstrByWidth(m.description(), w - 36), x + 28, y + 17, MUTED, false);
+
+		int by = y + 34;
+		optionButton(g, x + 8, by, w - 16, m.state.enabled ? "Turn off" : "Turn on", mouseX, mouseY, () -> {
+			m.state.enabled = !m.state.enabled;
+			GargConfig.get().save();
+		});
+		optionButton(g, x + 8, by + 18, (w - 20) / 2, "Reset position", mouseX, mouseY, () -> {
+			GargConfig.get().modules.remove(m.id);
+			Modules.init();
+			options = null;
+		});
+		optionButton(g, x + 12 + (w - 20) / 2, by + 18, (w - 20) / 2, "Move", mouseX, mouseY, () -> {
+			options = null;
+			this.minecraft.setScreen(new HudEditorScreen(this));
+		});
+		optionButton(g, x + 8, by + 36, w - 16, "Close", mouseX, mouseY, () -> options = null);
+	}
+
+	private void optionButton(GuiGraphicsExtractor g, int x, int y, int w, String label, int mouseX, int mouseY, Runnable action) {
+		boolean hover = inside(mouseX, mouseY, x, y, w, 15);
+		g.fill(x, y, x + w, y + 15, hover ? 0x50FFFFFF : 0x25FFFFFF);
+		g.outline(x, y, w, 15, hover ? 0xA0FFFFFF : LINE);
+		g.centeredText(this.font, label, x + w / 2, y + 4, TEXT);
+		hits.add(new Hit(x, y, w, 15, action));
+	}
+
+	private void drawSettings(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
 		GargConfig cfg = GargConfig.get();
-		g.text(this.font, "Settings", x, y + 2, TEXT, false);
-		int ry = y + 20;
-
-		ry = section(g, x, ry, w, "Gameplay");
+		int ry = y;
+		ry = section(g, x, ry, w, "GAMEPLAY");
 		ry = switchRow(g, x, ry, w, "Toggle sprint", "Press V to keep sprinting", cfg.toggleSprint, mouseX, mouseY, () -> {
 			cfg.toggleSprint = !cfg.toggleSprint;
 			if (!cfg.toggleSprint) {
@@ -265,7 +369,7 @@ public final class ModMenuScreen extends Screen {
 				() -> cfg.zoomFov = Math.max(30, cfg.zoomFov - 5),
 				() -> cfg.zoomFov = Math.min(70, cfg.zoomFov + 5));
 
-		ry = section(g, x, ry + 4, w, "Look");
+		ry = section(g, x, ry + 4, w, "LOOK");
 		ry = cycleRow(g, x, ry, w, "Accent color", ACCENT_NAMES[indexOf(ACCENTS, cfg.accentColor)], mouseX, mouseY,
 				() -> cfg.accentColor = ACCENTS[step(ACCENTS, cfg.accentColor, -1)],
 				() -> cfg.accentColor = ACCENTS[step(ACCENTS, cfg.accentColor, 1)]);
@@ -279,9 +383,9 @@ public final class ModMenuScreen extends Screen {
 		ry = switchRow(g, x, ry, w, "Text shadow", "Drop shadow under HUD text", cfg.textShadow, mouseX, mouseY,
 				() -> cfg.textShadow = !cfg.textShadow);
 
-		ry = section(g, x, ry + 4, w, "Layout");
+		ry = section(g, x, ry + 4, w, "LAYOUT");
 		boolean armed = System.currentTimeMillis() - resetArmedAt < 3000;
-		button(g, x, ry, 130, 16, armed ? "Click again to reset" : "Reset HUD layout", !armed, mouseX, mouseY, () -> {
+		optionButton(g, x, ry, 140, armed ? "Click again to reset" : "Reset HUD layout", mouseX, mouseY, () -> {
 			if (System.currentTimeMillis() - resetArmedAt < 3000) {
 				Modules.resetLayout();
 				resetArmedAt = 0;
@@ -289,111 +393,145 @@ public final class ModMenuScreen extends Screen {
 				resetArmedAt = System.currentTimeMillis();
 			}
 		});
-		button(g, x + 136, ry, 120, 16, "Edit HUD layout", true, mouseX, mouseY,
-				() -> this.minecraft.setScreen(new HudEditorScreen(this)));
-	}
-
-	private static void setBackground(int alpha) {
-		GargConfig cfg = GargConfig.get();
-		cfg.background = alpha > 0;
-		if (alpha > 0) {
-			cfg.backgroundColor = (alpha << 24) | (cfg.backgroundColor & 0x00FFFFFF);
-		}
 	}
 
 	private int section(GuiGraphicsExtractor g, int x, int y, int w, String title) {
-		g.text(this.font, title.toUpperCase(Locale.ROOT), x, y, GargConfig.get().accentColor, false);
-		g.fill(x + this.font.width(title.toUpperCase(Locale.ROOT)) + 6, y + 4, x + w, y + 5, LINE);
+		spaced(g, title, x, y, MUTED, 1);
+		g.fill(x + spacedWidth(title, 1) + 6, y + 4, x + w, y + 5, DIVIDER);
 		return y + 13;
 	}
 
 	private int switchRow(GuiGraphicsExtractor g, int x, int y, int w, String label, String hint, boolean value,
 			int mouseX, int mouseY, Runnable action) {
 		boolean hover = inside(mouseX, mouseY, x, y, w, 20);
-		if (hover) {
-			g.fill(x - 4, y, x + w, y + 20, CARD);
-		}
-		g.text(this.font, label, x, y + 6, TEXT, false);
-		int hx = x + this.font.width(label) + 8;
-		g.text(this.font, this.font.plainSubstrByWidth(hint, Math.max(0, w - (hx - x) - 40)), hx, y + 6, MUTED, false);
-		toggle(g, x + w - 28, y + 5, "setting:" + label, value, 1f);
-		hits.add(new Hit(x - 4, y, w + 4, 20, () -> {
+		g.fill(x, y, x + w, y + 20, hover ? TILE_HOVER : TILE);
+		g.outline(x, y, w, 20, value ? ON : OFF);
+		g.text(this.font, label, x + 6, y + 6, TEXT, false);
+		int hx = x + 12 + this.font.width(label);
+		g.text(this.font, this.font.plainSubstrByWidth(hint, Math.max(0, x + w - 34 - hx)), hx, y + 6, MUTED, false);
+		String state = value ? "ON" : "OFF";
+		g.text(this.font, state, x + w - 6 - this.font.width(state), y + 6, value ? ON : OFF, false);
+		hits.add(new Hit(x, y, w, 20, () -> {
 			action.run();
 			GargConfig.get().save();
 		}));
-		return y + 22;
+		return y + 23;
 	}
 
 	private int cycleRow(GuiGraphicsExtractor g, int x, int y, int w, String label, String value,
 			int mouseX, int mouseY, Runnable prev, Runnable next) {
-		if (inside(mouseX, mouseY, x, y, w, 20)) {
-			g.fill(x - 4, y, x + w, y + 20, CARD);
-		}
-		g.text(this.font, label, x, y + 6, TEXT, false);
-		int boxW = 92;
-		int bx = x + w - boxW;
-		button(g, bx, y + 3, 14, 14, "<", true, mouseX, mouseY, () -> {
-			prev.run();
-			GargConfig.get().save();
-		});
-		button(g, bx + boxW - 14, y + 3, 14, 14, ">", true, mouseX, mouseY, () -> {
-			next.run();
-			GargConfig.get().save();
-		});
+		g.fill(x, y, x + w, y + 20, TILE);
+		g.outline(x, y, w, 20, LINE);
+		g.text(this.font, label, x + 6, y + 6, TEXT, false);
+		int boxW = 96;
+		int bx = x + w - boxW - 4;
+		arrow(g, bx, y + 3, "<", mouseX, mouseY, prev);
+		arrow(g, bx + boxW - 14, y + 3, ">", mouseX, mouseY, next);
 		g.centeredText(this.font, value, bx + boxW / 2, y + 6, TEXT);
-		return y + 22;
+		return y + 23;
 	}
 
-	// ---- small widgets ----
+	private void arrow(GuiGraphicsExtractor g, int x, int y, String label, int mouseX, int mouseY, Runnable action) {
+		boolean hover = inside(mouseX, mouseY, x, y, 14, 14);
+		g.fill(x, y, x + 14, y + 14, hover ? 0x50FFFFFF : 0x25FFFFFF);
+		g.centeredText(this.font, label, x + 7, y + 3, TEXT);
+		hits.add(new Hit(x, y, 14, 14, () -> {
+			action.run();
+			GargConfig.get().save();
+		}));
+	}
 
-	private int navItem(GuiGraphicsExtractor g, int px, int y, int side, String label, boolean active,
-			int mouseX, int mouseY, Runnable action) {
-		boolean hover = inside(mouseX, mouseY, px + 6, y, side - 12, 18);
-		if (active || hover) {
-			g.fill(px + 6, y, px + side - 6, y + 18, active ? CARD_HOVER : CARD);
+	private int tabButton(GuiGraphicsExtractor g, int x, int y, String label, boolean active, int mouseX, int mouseY, Runnable action) {
+		int w = spacedWidth(label, 2) + 18;
+		boolean hover = inside(mouseX, mouseY, x, y, w, 16);
+		g.fill(x, y, x + w, y + 16, active ? 0x40FFFFFF : hover ? 0x25FFFFFF : 0x12FFFFFF);
+		g.outline(x, y, w, 16, active ? 0xB0FFFFFF : LINE);
+		spaced(g, label, x + 9, y + 4, active ? 0xFFFFFFFF : MUTED, 2);
+		hits.add(new Hit(x, y, w, 16, action));
+		return x + w;
+	}
+
+	/** A small gear: a ring with eight teeth. */
+	private static void gear(GuiGraphicsExtractor g, int cx, int cy, int color) {
+		g.fill(cx - 3, cy - 3, cx + 3, cy + 3, color);
+		g.fill(cx - 1, cy - 1, cx + 1, cy + 1, 0xFF15171C);
+		g.fill(cx - 1, cy - 5, cx + 1, cy - 3, color);
+		g.fill(cx - 1, cy + 3, cx + 1, cy + 5, color);
+		g.fill(cx - 5, cy - 1, cx - 3, cy + 1, color);
+		g.fill(cx + 3, cy - 1, cx + 5, cy + 1, color);
+		g.fill(cx - 4, cy - 4, cx - 2, cy - 2, color);
+		g.fill(cx + 2, cy - 4, cx + 4, cy - 2, color);
+		g.fill(cx - 4, cy + 2, cx - 2, cy + 4, color);
+		g.fill(cx + 2, cy + 2, cx + 4, cy + 4, color);
+	}
+
+	// ---- letter-spaced capitals for headings, tabs and chips ----
+
+	private void spaced(GuiGraphicsExtractor g, String s, int x, int y, int color, int spacing) {
+		int cx = x;
+		for (int i = 0; i < s.length(); i++) {
+			String c = String.valueOf(s.charAt(i));
+			g.text(this.font, c, cx, y, color, false);
+			cx += this.font.width(c) + spacing;
 		}
-		if (active) {
-			g.fill(px + 6, y + 3, px + 8, y + 15, GargConfig.get().accentColor);
+	}
+
+	private int spacedWidth(String s, int spacing) {
+		int w = 0;
+		for (int i = 0; i < s.length(); i++) {
+			w += this.font.width(String.valueOf(s.charAt(i))) + spacing;
 		}
-		g.text(this.font, label, px + 14, y + 5, active ? TEXT : MUTED, false);
-		hits.add(new Hit(px + 6, y, side - 12, 18, action));
-		return y + 20;
+		return Math.max(0, w - spacing);
 	}
 
-	private void button(GuiGraphicsExtractor g, int x, int y, int w, int h, String label, boolean normal,
-			int mouseX, int mouseY, Runnable action) {
-		boolean hover = inside(mouseX, mouseY, x, y, w, h);
-		int bg = !normal ? 0xFF8A2B2B : hover ? CARD_HOVER : CARD;
-		g.fill(x, y, x + w, y + h, bg);
-		g.outline(x, y, w, h, hover ? GargConfig.get().accentColor : LINE);
-		g.centeredText(this.font, label, x + w / 2, y + (h - 8) / 2, TEXT);
-		hits.add(new Hit(x, y, w, h, action));
+	private void spacedCentered(GuiGraphicsExtractor g, String s, int centerX, int y, int color, int spacing) {
+		spaced(g, s, centerX - spacedWidth(s, spacing) / 2, y, color, spacing);
 	}
 
-	/** A small pill switch whose knob slides. */
-	private void toggle(GuiGraphicsExtractor g, int x, int y, String key, boolean on, float delta) {
-		float target = on ? 1f : 0f;
-		float pos = knobs.getOrDefault(key, target);
-		pos += (target - pos) * Math.min(1f, 0.35f * Math.max(1f, delta));
-		if (Math.abs(target - pos) < 0.01f) {
-			pos = target;
-		}
-		knobs.put(key, pos);
-		int w = 20;
-		int h = 10;
-		g.fill(x, y, x + w, y + h, mix(OFF, GargConfig.get().accentColor, pos));
-		int kx = x + 1 + (int) ((w - h) * pos);
-		g.fill(kx, y + 1, kx + h - 2, y + h - 1, 0xFFFFFFFF);
+	// ---- icons ----
+
+	private ItemStack icon(HudModule m) {
+		return icons.computeIfAbsent(m.id, id -> new ItemStack(iconItem(id)));
 	}
 
-	// ---- input ----
+	private static Item iconItem(String id) {
+		return switch (id) {
+			case "fps" -> Items.REDSTONE;
+			case "cps" -> Items.STONE_BUTTON;
+			case "coords" -> Items.MAP;
+			case "ping" -> Items.ENDER_EYE;
+			case "clock" -> Items.CLOCK;
+			case "sprint" -> Items.FEATHER;
+			case "keystrokes" -> Items.OAK_BUTTON;
+			case "armor" -> Items.IRON_CHESTPLATE;
+			case "potions" -> Items.POTION;
+			case "reach" -> Items.IRON_SWORD;
+			case "combo" -> Items.BLAZE_POWDER;
+			case "speed" -> Items.SUGAR;
+			case "items" -> Items.TOTEM_OF_UNDYING;
+			case "compass" -> Items.COMPASS;
+			case "memory" -> Items.COMPARATOR;
+			case "server" -> Items.NAME_TAG;
+			case "target" -> Items.TARGET;
+			case "armor_icons" -> Items.DIAMOND_CHESTPLATE;
+			case "health" -> Items.GOLDEN_APPLE;
+			case "daytime" -> Items.SUNFLOWER;
+			case "biome" -> Items.GRASS_BLOCK;
+			case "light" -> Items.TORCH;
+			case "session" -> Items.BOOK;
+			case "nearby" -> Items.PLAYER_HEAD;
+			case "rotation" -> Items.SPYGLASS;
+			default -> Items.PAPER;
+		};
+	}
+
+	// ---------------------------------------------------------------------
+	// Input
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
 		if (event.button() == 0) {
-			// Clicking anywhere leaves the search box; clicking the box itself focuses it again.
 			searchFocused = false;
-			// Last added is drawn on top.
 			for (int i = hits.size() - 1; i >= 0; i--) {
 				Hit hit = hits.get(i);
 				if (hit.contains(event.x(), event.y())) {
@@ -407,8 +545,8 @@ public final class ModMenuScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-		if (tab == Tab.MODULES && inside(mouseX, mouseY, listX, listY, listW + 8, listH)) {
-			scroll = Math.max(0, Math.min(maxScroll, scroll - scrollY * 18));
+		if (tab == Tab.MODS && options == null && inside(mouseX, mouseY, gridX, gridY, gridW + 8, gridH)) {
+			scroll = Math.max(0, Math.min(maxScroll, scroll - scrollY * 16));
 			return true;
 		}
 		return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -416,8 +554,12 @@ public final class ModMenuScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		int key = event.key();
+		if (options != null && key == 256) { // escape closes the options box first
+			options = null;
+			return true;
+		}
 		if (searchFocused) {
-			int key = event.key();
 			if (key == 259) { // backspace
 				if (!search.isEmpty()) {
 					search = search.substring(0, search.length() - 1);
@@ -425,7 +567,7 @@ public final class ModMenuScreen extends Screen {
 				}
 				return true;
 			}
-			if (key == 256 || key == 257) { // escape / enter: leave the search box
+			if (key == 256 || key == 257) { // escape / enter
 				searchFocused = false;
 				return true;
 			}
@@ -454,7 +596,16 @@ public final class ModMenuScreen extends Screen {
 		return false;
 	}
 
-	// ---- helpers ----
+	// ---------------------------------------------------------------------
+	// Helpers
+
+	private static void setBackground(int alpha) {
+		GargConfig cfg = GargConfig.get();
+		cfg.background = alpha > 0;
+		if (alpha > 0) {
+			cfg.backgroundColor = (alpha << 24) | (cfg.backgroundColor & 0x00FFFFFF);
+		}
+	}
 
 	private static boolean inside(double mx, double my, int x, int y, int w, int h) {
 		return mx >= x && my >= y && mx < x + w && my < y + h;
@@ -466,7 +617,6 @@ public final class ModMenuScreen extends Screen {
 				return i;
 			}
 		}
-		// Closest match, so colors set in older versions still show a name.
 		int best = 0;
 		long bestDist = Long.MAX_VALUE;
 		for (int i = 0; i < values.length; i++) {
@@ -483,21 +633,21 @@ public final class ModMenuScreen extends Screen {
 		return Math.floorMod(indexOf(values, current) + dir, values.length);
 	}
 
-	private static int scaleAlpha(int argb, float f) {
-		int a = (int) ((argb >>> 24) * f);
-		return (a << 24) | (argb & 0x00FFFFFF);
+	private static int withAlpha(int argb, int alpha) {
+		return (alpha << 24) | (argb & 0x00FFFFFF);
 	}
 
-	private static int mix(int a, int b, float t) {
-		int ar = (a >> 16) & 0xFF;
-		int ag = (a >> 8) & 0xFF;
-		int ab = a & 0xFF;
-		int br = (b >> 16) & 0xFF;
-		int bg = (b >> 8) & 0xFF;
-		int bb = b & 0xFF;
-		int r = (int) (ar + (br - ar) * t);
-		int gg = (int) (ag + (bg - ag) * t);
-		int bl = (int) (ab + (bb - ab) * t);
-		return 0xFF000000 | (r << 16) | (gg << 8) | bl;
+	private static int lighten(int argb) {
+		int r = Math.min(255, ((argb >> 16) & 0xFF) + 50);
+		int g = Math.min(255, ((argb >> 8) & 0xFF) + 50);
+		int b = Math.min(255, (argb & 0xFF) + 50);
+		return 0xFF000000 | (r << 16) | (g << 8) | b;
+	}
+
+	private static int darken(int argb) {
+		int r = ((argb >> 16) & 0xFF) * 6 / 10;
+		int g = ((argb >> 8) & 0xFF) * 6 / 10;
+		int b = (argb & 0xFF) * 6 / 10;
+		return 0xE0000000 | (r << 16) | (g << 8) | b;
 	}
 }
