@@ -44,6 +44,8 @@ pub struct Config {
     pub vanilla: bool,
     /// Modrinth mods for versions other than the main one (`modrinth_mods` is the main one's list).
     pub version_mods: std::collections::BTreeMap<String, Vec<String>>,
+    /// Game optimizer: "off", "balanced" or "max".
+    pub optimizer: String,
 }
 
 impl Default for Config {
@@ -64,6 +66,7 @@ impl Default for Config {
             auto_update: true,
             vanilla: false,
             version_mods: Default::default(),
+            optimizer: "off".into(),
         }
     }
 }

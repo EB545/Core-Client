@@ -131,6 +131,13 @@ struct App {
     mr_rx: Option<Receiver<Result<Vec<crate::mods::SearchHit>, String>>>,
     mr_status: String,
     mr_for: String,
+    /// Import from other launchers.
+    import_sources: Option<Vec<crate::importer::Source>>,
+    import_sel: Option<usize>,
+    import_path: String,
+    import_what: crate::importer::What,
+    import_msg: Option<(bool, String)>,
+    opt_msg: Option<(bool, String)>,
 }
 
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
@@ -179,6 +186,12 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         mr_rx: None,
         mr_status: String::new(),
         mr_for: String::new(),
+        import_sources: None,
+        import_sel: None,
+        import_path: String::new(),
+        import_what: crate::importer::What { options: true, servers: true, resource_packs: true, shader_packs: true },
+        import_msg: None,
+        opt_msg: None,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -867,6 +880,10 @@ impl App {
 
     fn settings_page(&mut self, ui: &mut egui::Ui) {
         section_title(ui, "Settings", "Changes are saved automatically.");
+        self.optimizer_card(ui);
+        ui.add_space(6.0);
+        self.import_card(ui);
+        ui.add_space(6.0);
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("GAME").size(11.0).strong().color(MUTED));
@@ -1757,6 +1774,7 @@ impl App {
                 ("Mods", mods),
                 ("Memory", format!("{:.1} GB", self.cfg.memory_mb as f32 / 1024.0)),
                 ("HUD", if self.cfg.has_coreclient_mod() && !self.cfg.vanilla { "CoreClient".into() } else { "Not on this version".into() }),
+                ("Optimizer", crate::optimizer::Preset::from_config(&self.cfg.optimizer).label().to_string()),
             ];
             for (k, v) in rows {
                 ui.horizontal(|ui| {
@@ -1956,4 +1974,186 @@ fn news_card(ui: &mut egui::Ui, item: &updater::NewsItem, width: f32, index: usi
     let g = p.layout(first.to_string(), FontId::proportional(12.5), MUTED, width - 32.0);
     p.galley(Pos2::new(x, y), g, MUTED);
     resp
+}
+
+// ---------- optimizer + import ----------
+
+impl App {
+    fn optimizer_card(&mut self, ui: &mut egui::Ui) {
+        use crate::optimizer::{self, Preset};
+        let game = self.paths.instance(&self.cfg.instance_for_version());
+        let preset = Preset::from_config(&self.cfg.optimizer);
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(eyebrow("Optimizer"));
+            ui.label(
+                RichText::new(
+                    "Works like the optimizers in other clients: performance mods, tuned Java, higher game priority and lighter video settings.",
+                )
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                for p in [Preset::Off, Preset::Balanced, Preset::MaxFps] {
+                    let on = preset == p;
+                    let btn = egui::Button::new(RichText::new(p.label()).color(if on { Color32::WHITE } else { TEXT }))
+                        .fill(if on { ACCENT } else { CARD_HOVER })
+                        .min_size(Vec2::new(110.0, 30.0));
+                    if ui.add(btn).clicked() && !on {
+                        self.cfg.optimizer = p.as_config().into();
+                        self.opt_msg = None;
+                        self.dirty = true;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            if preset == Preset::Off {
+                ui.label(RichText::new("Off: the game starts with only your own mods and settings.").color(MUTED));
+                return;
+            }
+            let mods: Vec<&str> = optimizer::PERF_MODS.iter().map(|(_, n, _)| *n).collect();
+            for line in [
+                format!("Adds performance mods: {}", mods.join(", ")),
+                "Tunes Java's memory cleanup and starts the game at above-normal priority".to_string(),
+                if preset == Preset::MaxFps {
+                    "Video: render distance 8, fast graphics, minimal particles, no clouds, no smooth lighting".to_string()
+                } else {
+                    "Video: render distance 12, fewer particles, fast clouds, no entity shadows".to_string()
+                },
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("✓").color(GOOD));
+                    ui.add(egui::Label::new(RichText::new(line).size(13.0).color(TEXT)).wrap());
+                });
+            }
+            if !fabric_version(&self.cfg.minecraft_version) || self.cfg.vanilla {
+                ui.label(RichText::new("This version runs without Fabric, so only the Java and video parts apply.").size(12.0).color(MUTED));
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let label = format!("Apply {} video settings", preset.label());
+                if ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                    self.opt_msg = Some(match optimizer::apply(&game, preset) {
+                        Ok(n) => (true, format!("Applied {n} video settings to Minecraft {}. Your old settings are backed up.", self.cfg.minecraft_version)),
+                        Err(e) => (false, format!("Couldn't apply: {e:#}")),
+                    });
+                }
+                if optimizer::has_backup(&game) && ui.button("Restore my old video settings").clicked() {
+                    self.opt_msg = Some(match optimizer::restore(&game) {
+                        Ok(_) => (true, "Restored your settings from before the optimizer.".into()),
+                        Err(e) => (false, format!("Couldn't restore: {e:#}")),
+                    });
+                }
+            });
+            if let Some((ok, msg)) = &self.opt_msg {
+                ui.label(RichText::new(msg).size(12.5).color(if *ok { GOOD } else { BAD }));
+            }
+            ui.label(RichText::new("Video settings change only when you press Apply, never on their own.").size(12.0).color(MUTED));
+        });
+    }
+
+    fn import_card(&mut self, ui: &mut egui::Ui) {
+        use crate::importer;
+        if self.import_sources.is_none() {
+            self.import_sources = Some(importer::find_sources(&self.paths.root));
+        }
+        let mc = self.cfg.minecraft_version.clone();
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(eyebrow("Import from another launcher"));
+            ui.label(
+                RichText::new(format!(
+                    "Copy your keybinds, video settings, server list and packs into Minecraft {mc}. Your current files are backed up first."
+                ))
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+
+            let sources = self.import_sources.clone().unwrap_or_default();
+            if sources.is_empty() {
+                ui.label(RichText::new("No other launchers found. You can paste a game folder below.").color(MUTED));
+            }
+            for (i, s) in sources.iter().enumerate() {
+                let on = self.import_sel == Some(i);
+                let mut bits = vec![];
+                if s.has_options {
+                    bits.push("settings".to_string());
+                }
+                if s.has_servers {
+                    bits.push("servers".to_string());
+                }
+                if s.resource_packs > 0 {
+                    bits.push(format!("{} resource packs", s.resource_packs));
+                }
+                if s.shader_packs > 0 {
+                    bits.push(format!("{} shaders", s.shader_packs));
+                }
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(r, CornerRadius::same(8), if on { ACCENT_SOFT } else if resp.hovered() { CARD_HOVER } else { Color32::TRANSPARENT });
+                p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, if on { ACCENT } else { BORDER }), egui::StrokeKind::Inside);
+                p.circle_stroke(Pos2::new(r.left() + 16.0, r.center().y), 6.0, Stroke::new(1.5, if on { ACCENT } else { MUTED }));
+                if on {
+                    p.circle_filled(Pos2::new(r.left() + 16.0, r.center().y), 3.0, ACCENT);
+                }
+                p.text(Pos2::new(r.left() + 32.0, r.top() + 13.0), Align2::LEFT_CENTER, &s.label, semibold(13.5), TEXT);
+                p.text(Pos2::new(r.left() + 32.0, r.top() + 29.0), Align2::LEFT_CENTER, bits.join(" · "), FontId::proportional(11.5), MUTED);
+                if resp.on_hover_text(s.dir.to_string_lossy()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.import_sel = Some(i);
+                    self.import_msg = None;
+                }
+                ui.add_space(4.0);
+            }
+
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 110.0;
+                ui.add(egui::TextEdit::singleline(&mut self.import_path).hint_text("Or paste a game folder, e.g. C:\\Users\\you\\AppData\\Roaming\\.minecraft").desired_width(w));
+                if ui.button("Use folder").clicked() {
+                    let dir = PathBuf::from(self.import_path.trim().trim_matches('"'));
+                    match importer::inspect("Your folder", &dir) {
+                        Some(src) => {
+                            let list = self.import_sources.get_or_insert_with(Vec::new);
+                            list.push(src);
+                            self.import_sel = Some(list.len() - 1);
+                            self.import_msg = None;
+                        }
+                        None => self.import_msg = Some((false, "That folder has no options.txt or servers.dat.".into())),
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.import_what.options, "Settings and keybinds");
+                ui.checkbox(&mut self.import_what.servers, "Server list");
+                ui.checkbox(&mut self.import_what.resource_packs, "Resource packs");
+                ui.checkbox(&mut self.import_what.shader_packs, "Shader packs");
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let chosen = self.import_sel.and_then(|i| self.import_sources.as_ref().and_then(|l| l.get(i)).cloned());
+                let btn = egui::Button::new(RichText::new("Import").color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(100.0, 28.0));
+                if ui.add_enabled(chosen.is_some(), btn).clicked()
+                    && let Some(src) = chosen
+                {
+                    let to = self.paths.instance(&self.cfg.instance_for_version());
+                    self.import_msg = Some(match importer::import(&src.dir, &to, self.import_what) {
+                        Ok(m) => (true, format!("{m} from {}.", src.label)),
+                        Err(e) => (false, format!("Couldn't import: {e:#}")),
+                    });
+                }
+                if ui.button("Scan again").clicked() {
+                    self.import_sources = None;
+                    self.import_sel = None;
+                }
+            });
+            if let Some((ok, msg)) = &self.import_msg {
+                ui.label(RichText::new(msg).size(12.5).color(if *ok { GOOD } else { BAD }));
+            }
+            ui.label(
+                RichText::new("HUD layouts from Lunar, Feather or Badlion use their own private formats, so they can't be imported.")
+                    .size(12.0)
+                    .color(MUTED),
+            );
+        });
+    }
 }

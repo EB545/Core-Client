@@ -154,7 +154,15 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
         }
     }
     if use_fabric {
-        mods::sync(&http, &paths.mods_dir(&instance), mc, &cfg.mods_for_version(), &local, report)?;
+        let mut wanted = cfg.mods_for_version();
+        if crate::optimizer::Preset::from_config(&cfg.optimizer) != crate::optimizer::Preset::Off {
+            for (slug, _, _) in crate::optimizer::PERF_MODS {
+                if !wanted.iter().any(|m| m == slug) {
+                    wanted.push(slug.to_string());
+                }
+            }
+        }
+        mods::sync(&http, &paths.mods_dir(&instance), mc, &wanted, &local, report)?;
     }
 
     let natives_dir = paths.natives_dir(&merged.id);
@@ -278,6 +286,7 @@ pub fn build_args(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account) -> V
     let features = feature_flags(cfg);
 
     let mut args = tuned_jvm_flags(cfg.memory_mb);
+    args.extend(crate::optimizer::jvm_flags(crate::optimizer::Preset::from_config(&cfg.optimizer)));
     if p.version.arguments.jvm.is_empty() {
         // Very old versions have no jvm section.
         args.push(format!("-Djava.library.path={}", vars["natives_directory"]));
@@ -318,13 +327,18 @@ pub fn run(
     report(Event::Log(format!("[launcher] {} {}", p.java.display(), shown.join(" "))));
     report(Event::Stage(format!("Running {} as {}", p.version.id, acc.name)));
 
-    let mut child = Command::new(&p.java)
-        .args(&args)
-        .current_dir(&p.game_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("starting {}", p.java.display()))?;
+    let mut cmd = Command::new(&p.java);
+    cmd.args(&args).current_dir(&p.game_dir).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // With the optimizer on, Windows gives the game more CPU time than background apps.
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+        if crate::optimizer::Preset::from_config(&cfg.optimizer) != crate::optimizer::Preset::Off {
+            cmd.creation_flags(ABOVE_NORMAL_PRIORITY_CLASS);
+        }
+    }
+    let mut child = cmd.spawn().with_context(|| format!("starting {}", p.java.display()))?;
 
     let mut readers = vec![];
     if let Some(out) = child.stdout.take() {
