@@ -4,8 +4,8 @@ Two parts that work together:
 
 | Folder | Language | What it does |
 |---|---|---|
-| `gargclient-launcher/` | Rust | Launcher: Microsoft or offline sign-in, downloads the game, Fabric, assets and Java 25, installs mods, launches with tuned JVM flags. GUI + CLI. |
-| `gargclient-mod/` | Java (Fabric mod) | In-game PvP HUD: FPS, CPS, keystrokes, coordinates, ping, clock, armor durability, potion timers, sprint status, toggle sprint, zoom, and a drag-and-drop HUD editor. |
+| `coreclient-launcher/` | Rust | Launcher: Microsoft or offline sign-in, downloads the game, Fabric, assets and Java 25, installs mods, launches with tuned JVM flags. GUI + CLI. |
+| `coreclient-mod/` | Java (Fabric mod) | In-game PvP HUD: FPS, CPS, keystrokes, coordinates, ping, clock, armor durability, potion timers, sprint status, toggle sprint, zoom, and a drag-and-drop HUD editor. |
 
 Minecraft itself runs on Java, so in-game features have to be a Java mod. Everything outside the game is Rust.
 
@@ -14,18 +14,18 @@ Minecraft itself runs on Java, so in-game features have to be a Java mod. Everyt
 Needs **JDK 25**.
 
 ```sh
-cd gargclient-mod
+cd coreclient-mod
 ./gradlew build          # Windows: gradlew.bat build
 ```
 
-The jar is `gargclient-mod/build/libs/coreclient-1.0.0.jar`.
+The jar is `coreclient-mod/build/libs/coreclient-1.0.0.jar`.
 
 ## 2. Build and run the launcher
 
 Needs Rust (https://rustup.rs).
 
 ```sh
-cd gargclient-launcher
+cd coreclient-launcher
 cargo build --release
 ./target/release/CoreClient          # opens the window (CoreClient.exe on Windows)
 ```

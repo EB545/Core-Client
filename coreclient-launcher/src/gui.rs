@@ -896,7 +896,7 @@ impl App {
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("YOUR MOD JARS").size(11.0).strong().color(MUTED));
-            ui.label(RichText::new("Paste the full path to a .jar — like coreclient-1.3.0.jar from gargclient-mod\\build\\libs.").color(MUTED));
+            ui.label(RichText::new("Paste the full path to a .jar — like coreclient-1.3.0.jar from coreclient-mod\\build\\libs.").color(MUTED));
             let mut remove = None;
             for (i, p) in self.cfg.local_mods.iter().enumerate() {
                 ui.horizontal(|ui| {

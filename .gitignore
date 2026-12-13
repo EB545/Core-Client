@@ -1,7 +1,6 @@
-gargclient-launcher/target/
-gargclient-mod/build/
-gargclient-mod/.gradle/
-gargclient-mod/run/
+coreclient-launcher/target/
+coreclient-mod/build/
+coreclient-mod/.gradle/
+coreclient-mod/run/
 .idea/
 *.iml
-garg-rust/target/
