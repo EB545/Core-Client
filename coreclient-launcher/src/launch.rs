@@ -154,15 +154,16 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
         }
     }
     if use_fabric {
-        let mut wanted = cfg.mods_for_version();
+        let mut wanted = cfg.enabled_mods_for_version();
         if crate::optimizer::Preset::from_config(&cfg.optimizer) != crate::optimizer::Preset::Off {
             for (slug, _, _) in crate::optimizer::PERF_MODS {
-                if !wanted.iter().any(|m| m == slug) {
+                // A mod the player switched off on the Mods page stays off.
+                if !wanted.iter().any(|m| m == slug) && cfg.mod_enabled(slug) {
                     wanted.push(slug.to_string());
                 }
             }
         }
-        mods::sync(&http, &paths.mods_dir(&instance), mc, &wanted, &local, report)?;
+        mods::sync(&http, &paths.mods_dir(&instance), mc, &wanted, &cfg.pins_for_version(), &local, report)?;
     }
 
     let natives_dir = paths.natives_dir(&merged.id);
