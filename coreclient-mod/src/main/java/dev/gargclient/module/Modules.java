@@ -48,6 +48,7 @@ public final class Modules {
 		ALL.add(new Memory());
 		ALL.add(new ServerAddress());
 		MoreModules.addTo(ALL);
+		ExtraModules.addTo(ALL);
 	}
 
 	public static void resetLayout() {
@@ -199,6 +200,9 @@ public final class Modules {
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
 			GargConfig cfg = GargConfig.get();
+			if (cfg.toggleSneak && cfg.sneakToggled) {
+				return List.of("[Sneaking (Toggled)]");
+			}
 			if (cfg.toggleSprint && cfg.sprintToggled) {
 				return List.of("[Sprinting (Toggled)]");
 			}

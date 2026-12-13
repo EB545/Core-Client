@@ -43,6 +43,9 @@ public final class GargConfig {
 	public boolean toggleSprint = true;
 	/** Whether toggle sprint is currently on (remembered between sessions). */
 	public boolean sprintToggled = false;
+	public boolean toggleSneak = true;
+	/** Whether toggle sneak is currently on. Not remembered: you always start standing. */
+	public transient boolean sneakToggled = false;
 	/** FOV used while zooming (vanilla allows 30-110). */
 	public int zoomFov = 30;
 	public boolean smoothZoom = true;

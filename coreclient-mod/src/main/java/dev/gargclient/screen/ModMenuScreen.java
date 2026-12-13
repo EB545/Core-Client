@@ -159,6 +159,12 @@ public final class ModMenuScreen extends Screen {
 				cfg.sprintToggled = false;
 			}
 		});
+		ry = quickRow(g, x, ry, w, "Toggle sneak", cfg.toggleSneak, mouseX, mouseY, () -> {
+			cfg.toggleSneak = !cfg.toggleSneak;
+			if (!cfg.toggleSneak) {
+				cfg.sneakToggled = false;
+			}
+		});
 		ry = quickRow(g, x, ry, w, "Smooth zoom", cfg.smoothZoom, mouseX, mouseY, () -> cfg.smoothZoom = !cfg.smoothZoom);
 		ry = quickRow(g, x, ry, w, "Backgrounds", cfg.background, mouseX, mouseY, () -> cfg.background = !cfg.background);
 		quickRow(g, x, ry, w, "Text shadow", cfg.textShadow, mouseX, mouseY, () -> cfg.textShadow = !cfg.textShadow);
@@ -361,6 +367,12 @@ public final class ModMenuScreen extends Screen {
 			cfg.toggleSprint = !cfg.toggleSprint;
 			if (!cfg.toggleSprint) {
 				cfg.sprintToggled = false;
+			}
+		});
+		ry = switchRow(g, x, ry, w, "Toggle sneak", "Bind a key for it in Controls", cfg.toggleSneak, mouseX, mouseY, () -> {
+			cfg.toggleSneak = !cfg.toggleSneak;
+			if (!cfg.toggleSneak) {
+				cfg.sneakToggled = false;
 			}
 		});
 		ry = switchRow(g, x, ry, w, "Smooth zoom", "Cinematic camera while zooming (C)", cfg.smoothZoom, mouseX, mouseY,
@@ -576,6 +588,17 @@ public final class ModMenuScreen extends Screen {
 			case "session" -> Items.BOOK;
 			case "nearby" -> Items.PLAYER_HEAD;
 			case "rotation" -> Items.SPYGLASS;
+			case "cooldown" -> Items.DIAMOND_SWORD;
+			case "lowhealth" -> Items.REDSTONE_BLOCK;
+			case "durability" -> Items.ANVIL;
+			case "invfull" -> Items.CHEST;
+			case "helditem" -> Items.COBBLESTONE;
+			case "xp" -> Items.EXPERIENCE_BOTTLE;
+			case "nethercoords" -> Items.OBSIDIAN;
+			case "death" -> Items.RECOVERY_COMPASS;
+			case "weather" -> Items.WATER_BUCKET;
+			case "chunk" -> Items.FILLED_MAP;
+			case "entities" -> Items.ZOMBIE_HEAD;
 			default -> Items.PAPER;
 		};
 	}

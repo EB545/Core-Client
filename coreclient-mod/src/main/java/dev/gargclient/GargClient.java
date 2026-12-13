@@ -35,6 +35,7 @@ public final class GargClient implements ClientModInitializer {
 	private static KeyMapping editorKey;
 	private static KeyMapping zoomKey;
 	private static KeyMapping sprintKey;
+	private static KeyMapping sneakKey;
 
 	// Zoom restores these when the key is released.
 	private static boolean zooming;
@@ -53,6 +54,9 @@ public final class GargClient implements ClientModInitializer {
 				"key.coreclient.zoom", InputConstants.Type.KEYSYM, InputConstants.KEY_C, CATEGORY));
 		sprintKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.coreclient.toggle_sprint", InputConstants.Type.KEYSYM, InputConstants.KEY_V, CATEGORY));
+		// Unbound by default (-1): set a key for it in Controls.
+		sneakKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.coreclient.toggle_sneak", InputConstants.Type.KEYSYM, -1, CATEGORY));
 
 		HudElementRegistry.attachElementBefore(
 				VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "hud"), GargClient::extractHud);
@@ -94,6 +98,18 @@ public final class GargClient implements ClientModInitializer {
 		}
 		if (cfg.toggleSprint && cfg.sprintToggled && mc.player != null && mc.screen == null) {
 			mc.options.keySprint.setDown(true);
+		}
+
+		while (sneakKey.consumeClick()) {
+			if (cfg.toggleSneak) {
+				cfg.sneakToggled = !cfg.sneakToggled;
+				if (!cfg.sneakToggled) {
+					mc.options.keyShift.setDown(false);
+				}
+			}
+		}
+		if (cfg.toggleSneak && cfg.sneakToggled && mc.player != null && mc.screen == null) {
+			mc.options.keyShift.setDown(true);
 		}
 
 		// Zoom: lower the FOV while held (vanilla's lowest is 30) and smooth the camera.
