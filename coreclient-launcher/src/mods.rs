@@ -36,6 +36,37 @@ struct MrHashes {
     sha1: String,
 }
 
+/// One result from a Modrinth search.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SearchHit {
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub downloads: u64,
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    hits: Vec<SearchHit>,
+}
+
+/// Fabric mods on Modrinth that have a build for `mc`. An empty query lists the most downloaded.
+pub fn search(http: &reqwest::blocking::Client, query: &str, mc: &str) -> Result<Vec<SearchHit>> {
+    let facets = format!(r#"[["categories:fabric"],["versions:{mc}"],["project_type:mod"]]"#);
+    let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
+    let url = format!(
+        "{MODRINTH}/search?query={}&facets={}&index={index}&limit=20",
+        urlencoding::encode(query.trim()),
+        urlencoding::encode(&facets)
+    );
+    let r: SearchResponse = net::get_json(http, &url).context("searching Modrinth")?;
+    Ok(r.hits)
+}
+
 fn newest_file(
     http: &reqwest::blocking::Client,
     slug: &str,

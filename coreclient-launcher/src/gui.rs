@@ -107,7 +107,6 @@ struct App {
     log: VecDeque<String>,
     device_code: Option<(String, String)>,
     offline_name: String,
-    new_mod_slug: String,
     new_local_mod: String,
     error: Option<String>,
     dirty: bool,
@@ -126,6 +125,12 @@ struct App {
     ver_search: String,
     ver_popup: bool,
     news_items: Vec<updater::NewsItem>,
+    /// Modrinth search box and results (for the version in `mr_for`).
+    mr_query: String,
+    mr_results: Vec<crate::mods::SearchHit>,
+    mr_rx: Option<Receiver<Result<Vec<crate::mods::SearchHit>, String>>>,
+    mr_status: String,
+    mr_for: String,
 }
 
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
@@ -152,7 +157,6 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         log: VecDeque::new(),
         device_code: None,
         offline_name: String::new(),
-        new_mod_slug: String::new(),
         new_local_mod: String::new(),
         error: None,
         dirty: false,
@@ -170,6 +174,11 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         ver_search: String::new(),
         ver_popup: false,
         news_items: vec![],
+        mr_query: String::new(),
+        mr_results: vec![],
+        mr_rx: None,
+        mr_status: String::new(),
+        mr_for: String::new(),
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -415,6 +424,15 @@ fn avatar(ui: &mut egui::Ui, name: &str, radius: f32) {
     p.text(rect.center(), Align2::CENTER_CENTER, initial, bold(radius), Color32::WHITE);
 }
 
+/// 1234567 -> "1.2M"
+fn short_count(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=999_999 => format!("{:.1}K", n as f64 / 1_000.0),
+        _ => format!("{:.1}M", n as f64 / 1_000_000.0),
+    }
+}
+
 fn section_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(rt_bold(title, 26.0));
     ui.add_space(-4.0);
@@ -625,110 +643,225 @@ impl App {
     }
 
     fn mods_page(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "Mods", "Installed automatically from Modrinth when you press Play.");
-
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new("PERFORMANCE & EXTRAS").size(11.0).strong().color(MUTED));
-            ui.add_space(4.0);
-            mod_row(ui, "Fabric API", "Required by most mods", None);
-            for (slug, name, desc) in RECOMMENDED {
-                let mut on = self.cfg.modrinth_mods.iter().any(|m| m == slug);
-                if mod_row(ui, name, desc, Some(&mut on)) {
-                    if on {
-                        self.cfg.modrinth_mods.push(slug.to_string());
-                    } else {
-                        self.cfg.modrinth_mods.retain(|m| m != slug);
-                    }
-                    self.dirty = true;
+        let mc = self.cfg.minecraft_version.trim().to_string();
+        section_title(
+            ui,
+            &format!("Mods for {mc}"),
+            "Installed from Modrinth when you press Launch. Each version has its own list.",
+        );
+        if self.cfg.vanilla || !fabric_version(&mc) {
+            card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let why = if self.cfg.vanilla {
+                    "\"Launch without mods\" is on, so this version starts as plain Minecraft."
+                } else {
+                    "Fabric doesn't support this version, so it starts as plain Minecraft without mods."
+                };
+                ui.label(RichText::new(why).color(MUTED));
+                if ui.button("Pick another version").clicked() {
+                    self.page = Page::Versions;
                 }
-            }
-        });
+            });
+            return;
+        }
 
-        ui.add_space(6.0);
+        // Installed
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("YOUR MOD JARS").size(11.0).strong().color(MUTED));
-            ui.label(RichText::new("Paste the full path to a .jar — like coreclient-1.3.0.jar from coreclient-mod\\build\\libs.").color(MUTED));
+            ui.label(eyebrow("Installed"));
+            ui.add_space(4.0);
+            mod_row(ui, "Fabric API", "Required by most mods, always installed", None);
+            if self.cfg.has_coreclient_mod() {
+                mod_row(ui, "CoreClient", "The HUD mod, from your GitHub releases", None);
+            }
+            let list = self.cfg.mods_for_version();
+            if list.is_empty() {
+                ui.label(RichText::new("No other mods yet. Search Modrinth below to add some.").color(MUTED));
+            }
             let mut remove = None;
-            for (i, p) in self.cfg.local_mods.iter().enumerate() {
+            for slug in &list {
+                let name = RECOMMENDED
+                    .iter()
+                    .find(|(s, _, _)| s == slug)
+                    .map(|(_, n, _)| n.to_string())
+                    .or_else(|| self.mr_results.iter().find(|h| &h.slug == slug).map(|h| h.title.clone()))
+                    .unwrap_or_else(|| slug.clone());
                 ui.horizontal(|ui| {
-                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let ok = p.exists();
-                    ui.label(RichText::new(if ok { "●" } else { "○" }).color(if ok { GOOD } else { BAD }));
-                    ui.label(RichText::new(name).strong()).on_hover_text(p.to_string_lossy());
-                    if !ok {
-                        ui.label(RichText::new("file not found").color(BAD).size(11.5));
-                    }
+                    ui.label(rt_semibold(name, 14.0).color(TEXT));
+                    ui.label(RichText::new(slug.as_str()).size(12.0).color(MUTED));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Remove").clicked() {
-                            remove = Some(i);
+                            remove = Some(slug.clone());
                         }
                     });
                 });
             }
-            if let Some(i) = remove {
-                self.cfg.local_mods.remove(i);
+            if let Some(slug) = remove {
+                self.cfg.mods_for_version_mut().retain(|m| m != &slug);
                 self.dirty = true;
             }
-            ui.horizontal(|ui| {
-                let w = ui.available_width() - 110.0;
-                ui.add(egui::TextEdit::singleline(&mut self.new_local_mod).hint_text("C:\\path\\to\\mod.jar").desired_width(w));
-                if ui.button("Add jar").clicked() {
-                    let raw = self.new_local_mod.trim().trim_matches('"');
-                    if !raw.is_empty() {
-                        self.cfg.local_mods.push(PathBuf::from(raw));
-                        self.new_local_mod.clear();
-                        self.dirty = true;
-                    }
-                }
-            });
         });
 
+        // Modrinth search
         ui.add_space(6.0);
+        if self.mr_for != mc && self.mr_rx.is_none() {
+            let ctx = ui.ctx().clone();
+            self.start_search(&ctx);
+        }
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("OTHER MODRINTH MODS").size(11.0).strong().color(MUTED));
-            let custom: Vec<String> = self
-                .cfg
-                .modrinth_mods
-                .iter()
-                .filter(|m| !RECOMMENDED.iter().any(|(s, _, _)| s == m))
-                .cloned()
-                .collect();
-            if custom.is_empty() {
-                ui.label(RichText::new("None yet. Add one by its Modrinth slug (the name in its modrinth.com link).").color(MUTED));
+            ui.label(eyebrow("Add from Modrinth"));
+            ui.add_space(4.0);
+            let mut go = false;
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 100.0;
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.mr_query)
+                        .hint_text(format!("Search Fabric mods for {mc}"))
+                        .desired_width(w),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    go = true;
+                }
+                if ui.add_sized([90.0, 24.0], egui::Button::new("Search")).clicked() {
+                    go = true;
+                }
+            });
+            if go {
+                let ctx = ui.ctx().clone();
+                self.start_search(&ctx);
             }
-            for slug in custom {
+            ui.add_space(6.0);
+            if self.mr_rx.is_some() {
+                ui.label(RichText::new("Searching…").color(MUTED));
+            } else if !self.mr_status.is_empty() {
+                ui.label(RichText::new(&self.mr_status).color(MUTED));
+            }
+
+            let installed = self.cfg.mods_for_version();
+            let mut add = None;
+            let mut remove = None;
+            for hit in &self.mr_results {
+                ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&slug).strong());
+                    avatar(ui, &hit.title, 14.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.horizontal(|ui| {
+                            ui.label(rt_semibold(&hit.title, 14.0).color(TEXT));
+                            ui.label(
+                                RichText::new(format!("by {} · {} downloads", hit.author, short_count(hit.downloads)))
+                                    .size(11.5)
+                                    .color(MUTED),
+                            );
+                        });
+                        ui.add(egui::Label::new(RichText::new(&hit.description).size(12.5).color(MUTED)).truncate());
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Remove").clicked() {
-                            self.cfg.modrinth_mods.retain(|m| m != &slug);
-                            self.dirty = true;
+                        let have = installed.iter().any(|m| m == &hit.slug) || hit.slug == "fabric-api";
+                        if have {
+                            if hit.slug != "fabric-api" && ui.button("Remove").clicked() {
+                                remove = Some(hit.slug.clone());
+                            }
+                            ui.label(RichText::new("Added").color(GOOD));
+                        } else if ui.add(egui::Button::new(RichText::new("Add").color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                            add = Some(hit.slug.clone());
                         }
                     });
                 });
             }
-            ui.horizontal(|ui| {
-                let w = ui.available_width() - 110.0;
-                ui.add(egui::TextEdit::singleline(&mut self.new_mod_slug).hint_text("e.g. zoomify").desired_width(w));
-                if ui.button("Add").clicked() && !self.new_mod_slug.trim().is_empty() {
-                    let s = self.new_mod_slug.trim().to_lowercase();
-                    if !self.cfg.modrinth_mods.contains(&s) {
-                        self.cfg.modrinth_mods.push(s);
-                    }
-                    self.new_mod_slug.clear();
+            if let Some(slug) = add {
+                self.cfg.mods_for_version_mut().push(slug);
+                self.dirty = true;
+            }
+            if let Some(slug) = remove {
+                self.cfg.mods_for_version_mut().retain(|m| m != &slug);
+                self.dirty = true;
+            }
+        });
+
+        if self.cfg.has_coreclient_mod() {
+            ui.add_space(6.0);
+            card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(eyebrow("Your mod jars"));
+                ui.label(RichText::new("Paste the full path to a .jar file to copy it into this version's mods folder.").color(MUTED));
+                let mut remove = None;
+                for (i, p) in self.cfg.local_mods.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let ok = p.exists();
+                        ui.label(RichText::new(if ok { "●" } else { "○" }).color(if ok { GOOD } else { BAD }));
+                        ui.label(RichText::new(name).strong()).on_hover_text(p.to_string_lossy());
+                        if !ok {
+                            ui.label(RichText::new("file not found").color(BAD).size(11.5));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Remove").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    });
+                }
+                if let Some(i) = remove {
+                    self.cfg.local_mods.remove(i);
                     self.dirty = true;
                 }
+                ui.horizontal(|ui| {
+                    let w = ui.available_width() - 110.0;
+                    ui.add(egui::TextEdit::singleline(&mut self.new_local_mod).hint_text("C:\\path\\to\\mod.jar").desired_width(w));
+                    if ui.button("Add jar").clicked() {
+                        let raw = self.new_local_mod.trim().trim_matches('"');
+                        if !raw.is_empty() {
+                            self.cfg.local_mods.push(PathBuf::from(raw));
+                            self.new_local_mod.clear();
+                            self.dirty = true;
+                        }
+                    }
+                });
             });
-        });
+        }
 
         ui.add_space(6.0);
         if ui.button("Open mods folder").clicked() {
             let dir = self.paths.mods_dir(&self.cfg.instance_for_version());
             let _ = std::fs::create_dir_all(&dir);
             let _ = open::that(dir);
+        }
+    }
+
+    fn start_search(&mut self, ctx: &egui::Context) {
+        let mc = self.cfg.minecraft_version.trim().to_string();
+        let query = self.mr_query.clone();
+        self.mr_for = mc.clone();
+        self.mr_status.clear();
+        let (tx, rx) = channel();
+        self.mr_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let res = net::client()
+                .and_then(|http| crate::mods::search(&http, &query, &mc))
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(res);
+            ctx.request_repaint();
+        });
+    }
+
+    fn drain_search(&mut self) {
+        let Some(rx) = &self.mr_rx else { return };
+        if let Ok(res) = rx.try_recv() {
+            match res {
+                Ok(hits) => {
+                    self.mr_status = if hits.is_empty() { "No Fabric mods found for this version.".into() } else { String::new() };
+                    self.mr_results = hits;
+                }
+                Err(e) => {
+                    self.mr_results.clear();
+                    self.mr_status = "Couldn't reach Modrinth. Check your connection and press Search to try again.".into();
+                    self.log.push_back(format!("[mods] Modrinth search failed: {e}"));
+                }
+            }
+            self.mr_rx = None;
         }
     }
 
@@ -1062,6 +1195,7 @@ impl eframe::App for App {
         self.drain();
         self.drain_updates();
         self.drain_versions();
+        self.drain_search();
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
 
@@ -1640,20 +1774,53 @@ impl App {
         ui.add_space(14.0);
         panel_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(eyebrow("In-game keys"));
+            let mc = self.cfg.minecraft_version.clone();
+            ui.label(eyebrow(&format!("Mods for {mc}")));
             ui.add_space(4.0);
-            let keys: &[(&str, &str)] = &[("Right Shift", "CoreClient menu"), ("C", "Zoom"), ("V", "Toggle sprint")];
-            for (k, what) in keys {
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(34, 36, 40))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(*k).font(semibold(12.0)).color(TEXT));
-                        });
-                    ui.label(RichText::new(*what).size(13.0).color(MUTED));
-                });
+            if self.cfg.vanilla || !fabric_version(&mc) {
+                ui.label(RichText::new("This version starts without mods.").size(13.0).color(MUTED));
+            } else {
+                let list = self.cfg.mods_for_version();
+                let mut remove = None;
+                let mut names: Vec<(String, Option<String>)> = vec![("Fabric API".into(), None)];
+                if self.cfg.has_coreclient_mod() {
+                    names.push(("CoreClient".into(), None));
+                }
+                for slug in &list {
+                    let name = RECOMMENDED
+                        .iter()
+                        .find(|(s, _, _)| s == slug)
+                        .map(|(_, n, _)| n.to_string())
+                        .unwrap_or_else(|| slug.clone());
+                    names.push((name, Some(slug.clone())));
+                }
+                for (name, slug) in names {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).size(13.0).color(TEXT));
+                        if let Some(slug) = slug {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(egui::Button::new(RichText::new("×").size(13.0).color(MUTED)).frame(false))
+                                    .on_hover_text("Remove")
+                                    .clicked()
+                                {
+                                    remove = Some(slug);
+                                }
+                            });
+                        }
+                    });
+                }
+                if let Some(slug) = remove {
+                    self.cfg.mods_for_version_mut().retain(|m| m != &slug);
+                    self.dirty = true;
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new("Add mods from Modrinth").color(Color32::WHITE)).fill(ACCENT))
+                    .clicked()
+                {
+                    self.page = Page::Mods;
+                }
             }
         });
         ui.add_space(14.0);

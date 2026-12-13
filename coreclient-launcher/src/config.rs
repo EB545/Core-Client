@@ -42,6 +42,8 @@ pub struct Config {
     /// Launch plain Minecraft without Fabric or mods. Versions Fabric doesn't support (before 1.14)
     /// always launch this way.
     pub vanilla: bool,
+    /// Modrinth mods for versions other than the main one (`modrinth_mods` is the main one's list).
+    pub version_mods: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Config {
@@ -61,8 +63,13 @@ impl Default for Config {
             update_repo: String::new(),
             auto_update: true,
             vanilla: false,
+            version_mods: Default::default(),
         }
     }
+}
+
+fn default_mods() -> Vec<String> {
+    vec!["sodium".into(), "lithium".into()]
 }
 
 impl Config {
@@ -76,6 +83,23 @@ impl Config {
         } else {
             format!("{}-{}", self.instance, mc)
         }
+    }
+
+    /// Modrinth mods for the chosen version. New versions start with Sodium and Lithium.
+    pub fn mods_for_version(&self) -> Vec<String> {
+        let mc = self.minecraft_version.trim();
+        if mc == DEFAULT_MC_VERSION || mc.is_empty() {
+            return self.modrinth_mods.clone();
+        }
+        self.version_mods.get(mc).cloned().unwrap_or_else(default_mods)
+    }
+
+    pub fn mods_for_version_mut(&mut self) -> &mut Vec<String> {
+        let mc = self.minecraft_version.trim().to_string();
+        if mc == DEFAULT_MC_VERSION || mc.is_empty() {
+            return &mut self.modrinth_mods;
+        }
+        self.version_mods.entry(mc).or_insert_with(default_mods)
     }
 
     /// The CoreClient HUD mod is only built for 26.1.x.

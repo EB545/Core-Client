@@ -154,7 +154,7 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
         }
     }
     if use_fabric {
-        mods::sync(&http, &paths.mods_dir(&instance), mc, &cfg.modrinth_mods, &local, report)?;
+        mods::sync(&http, &paths.mods_dir(&instance), mc, &cfg.mods_for_version(), &local, report)?;
     }
 
     let natives_dir = paths.natives_dir(&merged.id);
