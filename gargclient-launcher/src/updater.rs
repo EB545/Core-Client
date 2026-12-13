@@ -1,8 +1,8 @@
 //! Self-update from GitHub Releases.
 //!
 //! A release (tag `vX.Y.Z`) is expected to carry:
-//! - `GargClient.exe` + `GargClient.exe.sha256` (Windows launcher)
-//! - `gargclient-X.Y.Z.jar` + `gargclient-X.Y.Z.jar.sha256` (the HUD mod)
+//! - `CoreClient.exe` + `CoreClient.exe.sha256` (Windows launcher)
+//! - `coreclient-X.Y.Z.jar` + `coreclient-X.Y.Z.jar.sha256` (the HUD mod)
 //!
 //! The GitHub Actions workflow in `.github/workflows/release.yml` produces exactly these.
 
@@ -124,12 +124,13 @@ pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
     };
     Ok(Release {
         version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
-        launcher: find(&|n| n.eq_ignore_ascii_case("GargClient.exe")),
+        launcher: find(&|n| n.eq_ignore_ascii_case("CoreClient.exe"))
+            .or_else(|| find(&|n| n.eq_ignore_ascii_case("GargClient.exe"))),
         title: r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| r.tag_name.clone()),
         notes: r.body.clone().unwrap_or_default(),
         mod_jar: find(&|n| {
             let n = n.to_ascii_lowercase();
-            n.starts_with("gargclient") && n.ends_with(".jar") && !n.contains("sources")
+            (n.starts_with("coreclient") || n.starts_with("gargclient")) && n.ends_with(".jar") && !n.contains("sources")
         }),
     })
 }
@@ -169,14 +170,14 @@ pub fn install_launcher(http: &reqwest::blocking::Client, rel: &Release) -> Resu
     let asset = rel
         .launcher
         .as_ref()
-        .ok_or_else(|| anyhow!("release {} has no GargClient.exe", rel.version))?;
+        .ok_or_else(|| anyhow!("release {} has no CoreClient.exe", rel.version))?;
     let bytes = download_verified(http, asset)?;
     let exe = std::env::current_exe()?;
-    let tmp = exe.with_file_name("GargClient.update.tmp");
+    let tmp = exe.with_file_name("CoreClient.update.tmp");
     std::fs::write(&tmp, &bytes).with_context(|| format!("writing {}", tmp.display()))?;
     let res = self_replace::self_replace(&tmp);
     let _ = std::fs::remove_file(&tmp);
-    res.context("replacing GargClient.exe")?;
+    res.context("replacing CoreClient.exe")?;
     Ok(())
 }
 
@@ -219,11 +220,11 @@ mod tests {
 
     #[test]
     fn repos() {
-        assert_eq!(normalize_repo("eymen/GargClient").as_deref(), Some("eymen/GargClient"));
+        assert_eq!(normalize_repo("eymen/CoreClient").as_deref(), Some("eymen/CoreClient"));
         assert_eq!(
-            normalize_repo("https://github.com/eymen/GargClient.git/").as_deref(),
-            Some("eymen/GargClient")
+            normalize_repo("https://github.com/eymen/CoreClient.git/").as_deref(),
+            Some("eymen/CoreClient")
         );
-        assert_eq!(normalize_repo("GargClient"), None);
+        assert_eq!(normalize_repo("CoreClient"), None);
     }
 }

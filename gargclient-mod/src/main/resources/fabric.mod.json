@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "id": "gargclient",
+  "id": "coreclient",
   "version": "${version}",
-  "name": "GargClient",
+  "name": "CoreClient",
   "description": "PvP HUD: FPS, CPS, keystrokes, coordinates, armor, potions, ping, clock, toggle sprint and zoom, with a drag-and-drop editor (Right Shift).",
   "authors": ["you"],
   "license": "MIT",

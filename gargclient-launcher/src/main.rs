@@ -5,14 +5,12 @@ mod assets;
 mod auth;
 mod config;
 mod gui;
-mod horizon;
 mod java;
 mod launch;
 mod mods;
 mod net;
 mod paths;
 mod progress;
-mod server;
 mod sysinfo;
 mod updater;
 mod version;
@@ -26,7 +24,7 @@ use crate::paths::Paths;
 use crate::progress::stdout_reporter;
 
 #[derive(Parser)]
-#[command(name = "GargClient", version, about = "GargClient — a fast Minecraft + Fabric launcher")]
+#[command(name = "CoreClient", version, about = "CoreClient — a fast Minecraft + Fabric launcher")]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -51,7 +49,7 @@ enum Cmd {
     Launch,
     /// Print where files and settings are kept.
     Where,
-    /// Check GitHub for a newer GargClient and install it.
+    /// Check GitHub for a newer CoreClient and install it.
     Update,
 }
 
@@ -79,17 +77,17 @@ fn main() -> Result<()> {
         Cmd::Gui => gui::run(paths, cfg),
         Cmd::Update => {
             if cfg.update_repo.trim().is_empty() {
-                bail!("set update_repo in the config (e.g. yourname/GargClient)");
+                bail!("set update_repo in the config (e.g. yourname/CoreClient)");
             }
             let http = net::client()?;
             let rel = updater::latest(&http, &cfg.update_repo)?;
             if !updater::is_newer(&rel.version, updater::CURRENT) {
-                println!("GargClient {} is up to date.", updater::CURRENT);
+                println!("CoreClient {} is up to date.", updater::CURRENT);
                 return Ok(());
             }
             println!("Updating {} -> {}...", updater::CURRENT, rel.version);
             updater::install_launcher(&http, &rel)?;
-            println!("Updated. Start GargClient again.");
+            println!("Updated. Start CoreClient again.");
             Ok(())
         }
         Cmd::Where => {
@@ -138,7 +136,7 @@ fn main() -> Result<()> {
             let acc = store
                 .selected()
                 .cloned()
-                .context("no account: run `GargClient login` (or `GargClient login --offline NAME`) first")?;
+                .context("no account: run `CoreClient login` (or `CoreClient login --offline NAME`) first")?;
             let acc = auth::ensure_fresh(&net::client()?, cfg.client_id().as_deref(), &acc)?;
             store.upsert(acc.clone());
             store.save(&paths)?;

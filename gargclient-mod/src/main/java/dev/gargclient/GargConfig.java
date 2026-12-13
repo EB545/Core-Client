@@ -11,10 +11,11 @@ import com.google.gson.GsonBuilder;
 
 import net.fabricmc.loader.api.FabricLoader;
 
-/** Saved to config/gargclient.json. */
+/** Saved to config/coreclient.json (older versions used config/gargclient.json). */
 public final class GargConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("gargclient.json");
+	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("coreclient.json");
+	private static final Path OLD_FILE = FabricLoader.getInstance().getConfigDir().resolve("gargclient.json");
 
 	public static final class ModuleState {
 		public boolean enabled = true;
@@ -58,9 +59,11 @@ public final class GargConfig {
 	}
 
 	private static GargConfig load() {
-		if (Files.exists(FILE)) {
+		// Keep the HUD layout from when the mod was called GargClient.
+		Path from = Files.exists(FILE) ? FILE : OLD_FILE;
+		if (Files.exists(from)) {
 			try {
-				GargConfig cfg = GSON.fromJson(Files.readString(FILE), GargConfig.class);
+				GargConfig cfg = GSON.fromJson(Files.readString(from), GargConfig.class);
 				if (cfg != null) {
 					if (cfg.modules == null) {
 						cfg.modules = new LinkedHashMap<>();
@@ -68,7 +71,7 @@ public final class GargConfig {
 					return cfg;
 				}
 			} catch (Exception e) {
-				GargClient.LOGGER.warn("Could not read {}, using defaults", FILE, e);
+				GargClient.LOGGER.warn("Could not read {}, using defaults", from, e);
 			}
 		}
 		return new GargConfig();

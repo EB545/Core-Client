@@ -21,7 +21,7 @@ public final class HudEditorScreen extends Screen {
 	private int grabY;
 
 	public HudEditorScreen() {
-		super(Component.translatable("gargclient.editor.title"));
+		super(Component.translatable("coreclient.editor.title"));
 	}
 
 	@Override

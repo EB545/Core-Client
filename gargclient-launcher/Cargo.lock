@@ -875,6 +875,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "coreclient-launcher"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "directories",
+ "eframe",
+ "flate2",
+ "hex",
+ "image",
+ "md-5 0.11.0",
+ "open",
+ "rayon",
+ "reqwest",
+ "self-replace",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tar",
+ "urlencoding",
+ "uuid",
+ "windows-sys 0.101.0",
+ "winresource",
+ "zip",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1541,34 +1569,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "gargclient-launcher"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "directories",
- "eframe",
- "flate2",
- "hex",
- "image",
- "md-5 0.11.0",
- "open",
- "rayon",
- "reqwest",
- "self-replace",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tar",
- "urlencoding",
- "uuid",
- "windows-sys 0.101.0",
- "winresource",
- "zip",
 ]
 
 [[package]]

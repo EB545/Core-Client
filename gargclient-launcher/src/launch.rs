@@ -14,7 +14,7 @@ use crate::net::{self, Download};
 use crate::paths::Paths;
 use crate::progress::{Event, Reporter};
 use crate::version::{self, Argument, Features, JavaVersion, VersionJson};
-use crate::{assets, java, mods, server, updater};
+use crate::{assets, java, mods, updater};
 
 pub struct Prepared {
     pub version: VersionJson,
@@ -95,7 +95,7 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
         }
     };
 
-    // Mods: the GargClient mod comes from the newest GitHub release when one is set up,
+    // Mods: the CoreClient mod comes from the newest GitHub release when one is set up,
     // otherwise from the jar paths the user added.
     let game_dir = paths.instance(&cfg.instance);
     let mut local = cfg.local_mods.clone();
@@ -104,10 +104,10 @@ pub fn prepare(paths: &Paths, cfg: &Config, report: &Reporter) -> Result<Prepare
             .and_then(|rel| updater::ensure_mod_jar(&http, &rel, &paths.root.join("mod-cache")));
         match got {
             Ok(Some(jar)) => {
-                report(Event::Log(format!("[update] using GargClient mod {}", jar.display())));
+                report(Event::Log(format!("[update] using CoreClient mod {}", jar.display())));
                 local.retain(|p| {
                     let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    !n.starts_with("gargclient")
+                    !n.starts_with("gargclient") && !n.starts_with("coreclient")
                 });
                 local.push(jar);
             }
@@ -217,7 +217,7 @@ pub fn build_args(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account) -> V
         ("user_type", if acc.offline { "legacy".into() } else { "msa".into() }),
         ("user_properties", "{}".into()),
         ("version_name", p.version.id.clone()),
-        ("version_type", "GargClient".into()),
+        ("version_type", "CoreClient".into()),
         ("game_directory", p.game_dir.to_string_lossy().into_owned()),
         ("assets_root", paths.assets().to_string_lossy().into_owned()),
         ("game_assets", paths.assets().to_string_lossy().into_owned()),
@@ -226,7 +226,7 @@ pub fn build_args(p: &Prepared, cfg: &Config, paths: &Paths, acc: &Account) -> V
         ("library_directory", paths.libraries().to_string_lossy().into_owned()),
         ("classpath_separator", sep.into()),
         ("classpath", cp.clone()),
-        ("launcher_name", "gargclient-launcher".into()),
+        ("launcher_name", "coreclient-launcher".into()),
         ("launcher_version", env!("CARGO_PKG_VERSION").into()),
         ("resolution_width", w.to_string()),
         ("resolution_height", h.to_string()),
@@ -364,30 +364,5 @@ mod tests {
             assert!(!args.contains(&"-XstartOnFirstThread".to_string()));
         }
     }
-}
-
-/// Start Garg Rust: Horizon, the open-source Rust rewrite of Minecraft (see horizon.rs).
-/// Singleplayer worlds run inside Horizon itself, so no Java is involved.
-pub fn run_rust(paths: &Paths, cfg: &Config, _acc: &Account, report: &Reporter, stop: &AtomicBool) -> Result<String> {
-    let opts = if cfg.rust_mode == "singleplayer" {
-        let world = cfg.selected_world.trim();
-        if world.is_empty() {
-            bail!("Pick or create a world first (Worlds tab).");
-        }
-        let info = server::list_worlds(paths).into_iter().find(|w| w.name == world);
-        crate::horizon::PlayOptions {
-            world: Some(world.to_string()),
-            creative: info.as_ref().is_some_and(|w| w.gamemode == "creative"),
-            seed: info.map(|w| w.seed),
-            server: None,
-        }
-    } else {
-        let addr = cfg.server_address.trim();
-        if addr.is_empty() {
-            bail!("Type a server address first.");
-        }
-        crate::horizon::PlayOptions { world: None, creative: false, seed: None, server: Some(addr.to_string()) }
-    };
-    crate::horizon::play(paths, &opts, report, stop)
 }
 

@@ -25,7 +25,7 @@ import dev.gargclient.module.Modules;
 import dev.gargclient.screen.HudEditorScreen;
 
 public final class GargClient implements ClientModInitializer {
-	public static final String MOD_ID = "gargclient";
+	public static final String MOD_ID = "coreclient";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	private static final KeyMapping.Category CATEGORY =
@@ -47,11 +47,11 @@ public final class GargClient implements ClientModInitializer {
 		Modules.log();
 
 		editorKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-				"key.gargclient.editor", InputConstants.Type.KEYSYM, InputConstants.KEY_RSHIFT, CATEGORY));
+				"key.coreclient.editor", InputConstants.Type.KEYSYM, InputConstants.KEY_RSHIFT, CATEGORY));
 		zoomKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-				"key.gargclient.zoom", InputConstants.Type.KEYSYM, InputConstants.KEY_C, CATEGORY));
+				"key.coreclient.zoom", InputConstants.Type.KEYSYM, InputConstants.KEY_C, CATEGORY));
 		sprintKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-				"key.gargclient.toggle_sprint", InputConstants.Type.KEYSYM, InputConstants.KEY_V, CATEGORY));
+				"key.coreclient.toggle_sprint", InputConstants.Type.KEYSYM, InputConstants.KEY_V, CATEGORY));
 
 		HudElementRegistry.attachElementBefore(
 				VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "hud"), GargClient::extractHud);

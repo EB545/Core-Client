@@ -1,4 +1,4 @@
-# GargClient mod (Fabric, Minecraft 26.1.2)
+# CoreClient mod (Fabric, Minecraft 26.1.2)
 
 Client-only Fabric mod. Needs Fabric API. Build it with JDK 25: `./gradlew build`.
 
@@ -6,7 +6,7 @@ Code map:
 - `GargClient.java` — key mappings, tick logic (toggle sprint, zoom), HUD registration
 - `module/` — every HUD module; add your own by extending `LinesModule` or `HudModule` and listing it in `Modules.init()`
 - `screen/HudEditorScreen.java` — drag-and-drop editor
-- `GargConfig.java` — `config/gargclient.json`
+- `GargConfig.java` — `config/coreclient.json`
 
 Notes:
 - 26.1.2 uses Mojang's names with no remapping. Drawing goes through `GuiGraphicsExtractor`, and the HUD uses Fabric's `HudElementRegistry`.

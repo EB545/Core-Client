@@ -14,9 +14,9 @@ use crate::paths::ensure_parent;
 use crate::progress::{Event, Reporter};
 
 pub const USER_AGENT: &str = concat!(
-    "gargclient-launcher/",
+    "coreclient-launcher/",
     env!("CARGO_PKG_VERSION"),
-    " (github.com/your-name/gargclient)"
+    " (github.com/EB545/GargClient)"
 );
 
 pub fn client() -> Result<reqwest::blocking::Client> {

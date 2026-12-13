@@ -356,8 +356,8 @@ public final class Modules {
 		}
 	}
 
-	/** Used by the editor so GargClient doesn't need to know module types. */
+	/** Used by the editor so the mod doesn't need to know module types. */
 	public static void log() {
-		GargClient.LOGGER.info("GargClient loaded {} modules", ALL.size());
+		GargClient.LOGGER.info("CoreClient loaded {} modules", ALL.size());
 	}
 }

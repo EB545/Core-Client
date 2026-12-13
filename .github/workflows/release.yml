@@ -1,4 +1,4 @@
-# Builds GargClient.exe and the GargClient mod, then attaches them to the release.
+# Builds CoreClient.exe and the CoreClient mod, then attaches them to the release.
 # Publish a release on GitHub with a tag like v1.0.1 and this runs by itself.
 name: Release
 
@@ -34,7 +34,6 @@ jobs:
       - name: Stamp the version
         run: |
           sed -i "0,/^version = \".*\"/s//version = \"${{ steps.v.outputs.version }}\"/" gargclient-launcher/Cargo.toml
-          sed -i "0,/^version = \".*\"/s//version = \"${{ steps.v.outputs.version }}\"/" garg-rust/Cargo.toml
           sed -i "s/^mod_version=.*/mod_version=${{ steps.v.outputs.version }}/" gargclient-mod/gradle.properties
 
       - uses: actions/setup-java@v4
@@ -53,17 +52,13 @@ jobs:
         working-directory: gargclient-launcher
         run: cargo build --release
 
-      # Garg Rust needs nightly Rust (garg-rust/rust-toolchain.toml installs it automatically).
-      - name: Build Garg Rust
-        working-directory: garg-rust
-        run: cargo build --release
-
       - name: Collect files and checksums
         run: |
           mkdir dist
-          cp gargclient-launcher/target/release/GargClient.exe dist/
-          cp garg-rust/target/release/GargRust.exe dist/
-          cp gargclient-mod/build/libs/gargclient-${{ steps.v.outputs.version }}.jar dist/
+          cp gargclient-launcher/target/release/CoreClient.exe dist/
+          # Same file under the old name, so launchers from before the rename can still update.
+          cp dist/CoreClient.exe dist/GargClient.exe
+          cp gargclient-mod/build/libs/coreclient-${{ steps.v.outputs.version }}.jar dist/
           cd dist
           for f in *; do sha256sum "$f" | sed 's# \*# #' > "$f.sha256"; done
           ls -la

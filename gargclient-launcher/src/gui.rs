@@ -1,5 +1,5 @@
 //! The launcher window: a top navigation bar, a home screen with landscape art and a launch panel,
-//! and pages for mods, worlds, settings, accounts and the log.
+//! and pages for mods, settings, accounts and the log.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -16,7 +16,6 @@ use crate::auth::{self, AccountStore};
 use crate::config::Config;
 use crate::paths::Paths;
 use crate::progress::{Event, Reporter};
-use crate::server::{self, WorldInfo};
 use crate::{launch, net, sysinfo, updater};
 
 // ---------- palette ----------
@@ -63,7 +62,6 @@ const RECOMMENDED: &[(&str, &str, &str)] = &[
 enum Page {
     Home,
     Mods,
-    Worlds,
     Settings,
     Accounts,
     Log,
@@ -113,8 +111,6 @@ struct App {
     stop: Arc<AtomicBool>,
     news: Option<(String, String)>,
     total_mb: Option<u64>,
-    worlds: Vec<WorldInfo>,
-    new_world: Option<WorldInfo>,
     bg: Option<egui::TextureHandle>,
     logo: Option<egui::TextureHandle>,
 }
@@ -122,8 +118,8 @@ struct App {
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
     let store = AccountStore::load(&paths).unwrap_or_default();
     let mut page = if store.accounts.is_empty() { Page::Accounts } else { Page::Home };
-    // Handy for screenshots/testing: GARGCLIENT_PAGE=mods|settings|accounts|log
-    match std::env::var("GARGCLIENT_PAGE").as_deref() {
+    // Handy for screenshots/testing: CORECLIENT_PAGE=mods|settings|accounts|log
+    match std::env::var("CORECLIENT_PAGE").as_deref() {
         Ok("mods") => page = Page::Mods,
         Ok("settings") => page = Page::Settings,
         Ok("accounts") => page = Page::Accounts,
@@ -152,8 +148,6 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         stop: Arc::new(AtomicBool::new(false)),
         news: None,
         total_mb: sysinfo::total_memory_mb(),
-        worlds: vec![],
-        new_world: None,
         bg: None,
         logo: None,
     };
@@ -161,7 +155,7 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 720.0])
             .with_min_inner_size([960.0, 600.0])
-            .with_title("GargClient")
+            .with_title("CoreClient")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
                     .unwrap_or_default(),
@@ -169,14 +163,13 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "GargClient",
+        "CoreClient",
         options,
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
             let mut app = app;
             app.bg = load_texture(&cc.egui_ctx, "bg", include_bytes!("../assets/bg.jpg"));
             app.logo = load_texture(&cc.egui_ctx, "logo", include_bytes!("../assets/icon.png"));
-            app.worlds = server::list_worlds(&app.paths);
             if !app.cfg.update_repo.trim().is_empty() {
                 let install = app.cfg.auto_update;
                 app.check_updates(&cc.egui_ctx, install);
@@ -332,7 +325,6 @@ enum Icon {
     Play,
     Home,
     Cube,
-    Globe,
     Gear,
     Terminal,
     Chevron,
@@ -362,12 +354,6 @@ fn icon(p: &egui::Painter, kind: Icon, r: Rect, color: Color32) {
             p.line_segment([at(0.1, 0.72), at(0.5, 0.92)], st);
             p.line_segment([at(0.9, 0.72), at(0.5, 0.92)], st);
         }
-        Icon::Globe => {
-            p.circle_stroke(c, w * 0.42, st);
-            p.line_segment([at(0.08, 0.5), at(0.92, 0.5)], st);
-            let e = egui::Shape::ellipse_stroke(c, Vec2::new(w * 0.18, w * 0.42), st);
-            p.add(e);
-        }
         Icon::Gear => {
             p.circle_stroke(c, w * 0.17, st);
             for i in 0..8 {
@@ -388,37 +374,6 @@ fn icon(p: &egui::Painter, kind: Icon, r: Rect, color: Color32) {
             p.line_segment([at(0.5, 0.62), at(0.75, 0.38)], st);
         }
     }
-}
-
-/// Segmented control. Returns the index clicked this frame.
-fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize, width: f32, enabled: bool) -> Option<usize> {
-    let h = 34.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(12, 13, 17));
-    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
-    let seg_w = (width - 6.0) / options.len() as f32;
-    let mut clicked = None;
-    for (i, label) in options.iter().enumerate() {
-        let r = Rect::from_min_size(Pos2::new(rect.left() + 3.0 + i as f32 * seg_w, rect.top() + 3.0), Vec2::new(seg_w, h - 6.0));
-        let resp = ui.interact(r, ui.scope_id().with(("seg", label)), if enabled { Sense::click() } else { Sense::hover() });
-        let on = i == selected;
-        if on {
-            ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(44, 49, 60));
-        } else if resp.hovered() && enabled {
-            ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(28, 31, 38));
-        }
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            *label,
-            if on { semibold(13.0) } else { FontId::proportional(13.0) },
-            if on { TEXT } else { MUTED },
-        );
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-    }
-    clicked
 }
 
 /// iOS-style switch.
@@ -549,28 +504,6 @@ impl App {
         }
     }
 
-    /// Run a background job (no game launch) and report its result in the status line.
-    fn run_task(
-        &mut self,
-        ctx: &egui::Context,
-        what: &'static str,
-        job: impl FnOnce(&Paths, &Reporter) -> anyhow::Result<String> + Send + 'static,
-    ) {
-        let (tx, rx) = channel();
-        let report = self.reporter(ctx, tx.clone());
-        let paths = self.paths.clone();
-        let ctx2 = ctx.clone();
-        self.rx = Some(rx);
-        self.busy = true;
-        self.error = None;
-        self.stage = format!("{what}…");
-        std::thread::spawn(move || {
-            let res = job(&paths, &report).map_err(|e| format!("{what}: {e:#}"));
-            let _ = tx.send(Msg::Finished(res));
-            ctx2.request_repaint();
-        });
-    }
-
     fn start_login(&mut self, ctx: &egui::Context) {
         let Some(client_id) = self.cfg.client_id() else {
             self.error = Some(
@@ -621,9 +554,6 @@ impl App {
                 let mut store = AccountStore::load(&paths).unwrap_or_default();
                 store.upsert(acc.clone());
                 store.save(&paths)?;
-                if cfg.is_rust() && launch_game {
-                    return launch::run_rust(&paths, &cfg, &acc, &report, &stop);
-                }
                 let prepared = launch::prepare(&paths, &cfg, &report)?;
                 if !launch_game {
                     return Ok("Everything is installed".into());
@@ -714,7 +644,7 @@ impl App {
             p.image(logo.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             x += 36.0;
         }
-        let g = p.layout_no_wrap("GARGCLIENT".into(), bold(15.0), TEXT);
+        let g = p.layout_no_wrap("CORECLIENT".into(), bold(15.0), TEXT);
         p.galley(Pos2::new(x, bar.center().y - g.size().y / 2.0), g.clone(), TEXT);
         x += g.size().x + 36.0;
 
@@ -722,7 +652,6 @@ impl App {
         for (page, ic, label) in [
             (Page::Home, Icon::Home, "Home"),
             (Page::Mods, Icon::Cube, "Mods"),
-            (Page::Worlds, Icon::Globe, "Worlds"),
             (Page::Settings, Icon::Gear, "Settings"),
             (Page::Log, Icon::Terminal, "Log"),
         ] {
@@ -799,7 +728,6 @@ impl App {
         gradient_rect(&p, bottom, shade(0), shade(0), shade(230), shade(230));
 
         let pad = 48.0;
-        let rust = self.cfg.is_rust();
 
         // ---- Left: title + launch panel
         let left_col = Rect::from_min_max(
@@ -808,25 +736,17 @@ impl App {
         );
         let mut ui_left = ui.new_child(egui::UiBuilder::new().max_rect(left_col));
         ui_left.spacing_mut().item_spacing.y = 6.0;
-        let (eyebrow_text, title, desc) = if rust {
-            (
-                "Minecraft 26.3 · powered by Horizon",
-                "Garg Rust",
-                "Minecraft rewritten from scratch in Rust, with no Java. Play your own worlds or join a server.",
-            )
-        } else {
-            (
-                "Minecraft 26.1.2 · Fabric",
-                "Garg Normal",
-                "The real game with the GargClient HUD, Sodium and your mods. The one to play with.",
-            )
-        };
+        let (eyebrow_text, title, desc) = (
+            "Minecraft 26.1.2 · Fabric",
+            "CoreClient",
+            "The real game with the CoreClient HUD, Sodium and your mods.",
+        );
         ui_left.label(RichText::new(eyebrow_text.to_uppercase()).font(semibold(12.0)).color(ACCENT));
         ui_left.label(rt_bold(title, 46.0).color(TEXT));
         ui_left.add(egui::Label::new(RichText::new(desc).size(15.0).color(Color32::from_rgb(196, 201, 214))).wrap());
 
         // Launch panel, pinned to the bottom-left
-        let panel_h = if rust { 262.0 } else { 222.0 };
+        let panel_h = 176.0;
         let panel = Rect::from_min_size(Pos2::new(left_col.left(), left_col.bottom() - panel_h), Vec2::new(440.0, panel_h));
         let mut ui_panel = ui.new_child(egui::UiBuilder::new().max_rect(panel));
         egui::Frame::new()
@@ -837,51 +757,9 @@ impl App {
             .show(&mut ui_panel, |ui| {
                 ui.set_width(404.0);
                 ui.spacing_mut().item_spacing.y = 10.0;
-                let ed = if rust { 1 } else { 0 };
-                if let Some(i) = segmented(ui, &["Garg Normal", "Garg Rust"], ed, 404.0, !self.busy) {
-                    self.cfg.edition = if i == 1 { "rust".into() } else { "normal".into() };
-                    self.dirty = true;
-                }
-                if rust {
-                    let m = if self.cfg.rust_mode == "singleplayer" { 1 } else { 0 };
-                    ui.horizontal(|ui| {
-                        if let Some(i) = segmented(ui, &["Server", "Singleplayer"], m, 200.0, !self.busy) {
-                            self.cfg.rust_mode = if i == 1 { "singleplayer".into() } else { "server".into() };
-                            self.dirty = true;
-                        }
-                        if self.cfg.rust_mode == "singleplayer" {
-                            let current = if self.cfg.selected_world.is_empty() {
-                                "Choose a world".to_string()
-                            } else {
-                                self.cfg.selected_world.clone()
-                            };
-                            ui.add_enabled_ui(!self.busy, |ui| {
-                                egui::ComboBox::from_id_salt("world_pick").width(160.0).selected_text(current).show_ui(ui, |ui| {
-                                    for w in &self.worlds {
-                                        if ui.selectable_label(self.cfg.selected_world == w.name, &w.name).clicked() {
-                                            self.cfg.selected_world = w.name.clone();
-                                            self.dirty = true;
-                                        }
-                                    }
-                                    if ui.selectable_label(false, "+ New world…").clicked() {
-                                        self.page = Page::Worlds;
-                                    }
-                                });
-                            });
-                        } else {
-                            self.dirty |= ui
-                                .add_enabled(
-                                    !self.busy,
-                                    egui::TextEdit::singleline(&mut self.cfg.server_address)
-                                        .hint_text("server address")
-                                        .desired_width(180.0),
-                                )
-                                .changed();
-                        }
-                    });
-                } else {
+                {
                     let mods = 1 + self.cfg.modrinth_mods.len() + self.cfg.local_mods.len();
-                    let hud = if self.cfg.local_mods.iter().any(|p| p.to_string_lossy().contains("gargclient"))
+                    let hud = if self.cfg.local_mods.iter().any(|p| p.to_string_lossy().contains("coreclient") || p.to_string_lossy().contains("gargclient"))
                         || !self.cfg.update_repo.trim().is_empty()
                     {
                         "HUD ready"
@@ -955,7 +833,7 @@ impl App {
         ui.label(eyebrow("News"));
         let (title, notes) = self.news.clone().unwrap_or_else(|| {
             (
-                format!("GargClient {}", updater::CURRENT),
+                format!("CoreClient {}", updater::CURRENT),
                 "Set your GitHub repo in Settings to get updates and release notes here.".into(),
             )
         });
@@ -975,11 +853,7 @@ impl App {
                 }
             }
         });
-        let keys: &[(&str, &str)] = if self.cfg.is_rust() {
-            &[("First launch", "Installs Horizon + game files"), ("Sign in", "Microsoft account that owns Minecraft"), ("Worlds tab", "Create singleplayer worlds")]
-        } else {
-            &[("Right Shift", "HUD editor"), ("C", "Zoom"), ("V", "Toggle sprint")]
-        };
+        let keys: &[(&str, &str)] = &[("Right Shift", "HUD editor"), ("C", "Zoom"), ("V", "Toggle sprint")];
         Self::tile(ui, |ui| {
             ui.label(RichText::new("CONTROLS").font(semibold(11.0)).color(MUTED));
             for (k, what) in keys {
@@ -994,129 +868,6 @@ impl App {
                     ui.label(RichText::new(*what).size(13.0).color(MUTED));
                 });
             }
-        });
-    }
-
-    fn worlds_page(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "Worlds", "Singleplayer worlds for Garg Rust. Horizon creates and runs them on your PC, entirely in Rust.");
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if self.worlds.is_empty() && self.new_world.is_none() {
-                ui.label(RichText::new("No worlds yet.").color(MUTED));
-            }
-            let mut delete = None;
-            for w in &self.worlds {
-                let selected = self.cfg.selected_world == w.name;
-                egui::Frame::new()
-                    .fill(if selected { CARD_HOVER } else { Color32::TRANSPARENT })
-                    .stroke(if selected { Stroke::new(1.0, ACCENT.gamma_multiply(0.6)) } else { Stroke::NONE })
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let resp = ui.add(
-                                egui::Label::new(RichText::new(&w.name).strong()).sense(Sense::click()),
-                            );
-                            let mut info = w.gamemode.clone();
-                            if !w.seed.trim().is_empty() {
-                                info.push_str(&format!(" · seed {}", w.seed.trim()));
-                            }
-                            ui.label(RichText::new(info).size(12.0).color(MUTED));
-                            if resp.clicked() && !self.busy {
-                                self.cfg.selected_world = w.name.clone();
-                                self.dirty = true;
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.add_enabled(!self.busy, egui::Button::new("Delete")).clicked() {
-                                    delete = Some(w.name.clone());
-                                }
-                                if selected {
-                                    ui.label(RichText::new("✔ Selected").color(GOOD));
-                                } else if ui.add_enabled(!self.busy, egui::Button::new("Select")).clicked() {
-                                    self.cfg.selected_world = w.name.clone();
-                                    self.dirty = true;
-                                }
-                            });
-                        });
-                    });
-            }
-            if let Some(name) = delete {
-                // A second click within the same session is the confirmation.
-                if self.error.as_deref() == Some(&format!("Click Delete again to delete '{name}' forever.")) {
-                    if let Err(e) = server::delete_world(&self.paths, &name) {
-                        self.error = Some(e.to_string());
-                    } else {
-                        self.error = None;
-                        if self.cfg.selected_world == name {
-                            self.cfg.selected_world.clear();
-                            self.dirty = true;
-                        }
-                    }
-                    self.worlds = server::list_worlds(&self.paths);
-                } else {
-                    self.error = Some(format!("Click Delete again to delete '{name}' forever."));
-                }
-            }
-
-            ui.add_space(4.0);
-            if let Some(nw) = &mut self.new_world {
-                let mut create = false;
-                let mut cancel = false;
-                egui::Frame::new()
-                    .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::Grid::new("new_world").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                            ui.label("Name");
-                            ui.add(egui::TextEdit::singleline(&mut nw.name).desired_width(220.0));
-                            ui.end_row();
-                            ui.label("Seed");
-                            ui.add(egui::TextEdit::singleline(&mut nw.seed).hint_text("random").desired_width(220.0));
-                            ui.end_row();
-                            ui.label("Game mode");
-                            egui::ComboBox::from_id_salt("gm").selected_text(nw.gamemode.clone()).show_ui(ui, |ui| {
-                                for m in ["survival", "creative"] {
-                                    ui.selectable_value(&mut nw.gamemode, m.to_string(), m);
-                                }
-                            });
-                            ui.end_row();
-                        });
-                        ui.horizontal(|ui| {
-                            create = ui.button("Create world").clicked();
-                            cancel = ui.button("Cancel").clicked();
-                        });
-                    });
-                if create {
-                    let info = nw.clone();
-                    match server::create_world(&self.paths, &info) {
-                        Ok(()) => {
-                            self.cfg.selected_world = info.name.clone();
-                            self.dirty = true;
-                            self.new_world = None;
-                            self.worlds = server::list_worlds(&self.paths);
-                        }
-                        Err(e) => self.error = Some(e.to_string()),
-                    }
-                } else if cancel {
-                    self.new_world = None;
-                }
-            } else if ui.add_enabled(!self.busy, egui::Button::new("+ New world")).clicked() {
-                self.new_world = Some(WorldInfo {
-                    name: format!("New World {}", self.worlds.len() + 1),
-                    gamemode: "survival".into(),
-                    difficulty: "normal".into(),
-                    cheats: false,
-                    seed: String::new(),
-                });
-            }
-            ui.label(
-                RichText::new("The world is created the first time you play it, and saves when you close the game.")
-                    .size(12.0)
-                    .color(MUTED),
-            );
         });
     }
 
@@ -1145,7 +896,7 @@ impl App {
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("YOUR MOD JARS").size(11.0).strong().color(MUTED));
-            ui.label(RichText::new("Paste the full path to a .jar — like gargclient-1.0.0.jar from gargclient-mod\\build\\libs.").color(MUTED));
+            ui.label(RichText::new("Paste the full path to a .jar — like coreclient-1.3.0.jar from gargclient-mod\\build\\libs.").color(MUTED));
             let mut remove = None;
             for (i, p) in self.cfg.local_mods.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -1301,12 +1052,12 @@ impl App {
             ui.label(RichText::new("UPDATES").size(11.0).strong().color(MUTED));
             egui::Grid::new("upd").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label("Version");
-                ui.label(RichText::new(format!("GargClient {}", updater::CURRENT)).strong());
+                ui.label(RichText::new(format!("CoreClient {}", updater::CURRENT)).strong());
                 ui.end_row();
 
                 ui.label("GitHub repo");
                 self.dirty |= ui
-                    .add(egui::TextEdit::singleline(&mut self.cfg.update_repo).hint_text("yourname/GargClient").desired_width(260.0))
+                    .add(egui::TextEdit::singleline(&mut self.cfg.update_repo).hint_text("yourname/CoreClient").desired_width(260.0))
                     .changed();
                 ui.end_row();
 
@@ -1339,31 +1090,6 @@ impl App {
                     Update::Failed(e) => (e.clone(), BAD),
                 };
                 ui.label(RichText::new(text).color(color));
-            });
-        });
-
-        ui.add_space(6.0);
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(eyebrow("Garg Rust (Horizon)"));
-            ui.add(egui::Label::new(
-                RichText::new(
-                    "Garg Rust runs Horizon, an independent open-source rewrite of Minecraft: Java Edition 26.3 in Rust \
-                     (LGPL-3.0, not made by GargClient or Mojang). GargClient downloads it from Horizon's official GitHub releases.",
-                )
-                .size(12.5)
-                .color(MUTED),
-            ).wrap());
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!self.busy, egui::Button::new("Sign in to Horizon")).clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.run_task(&ctx, "Horizon sign-in", |paths, report| crate::horizon::sign_in(paths, report));
-                }
-                if ui.add_enabled(!self.busy, egui::Button::new("Update Horizon")).clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.run_task(&ctx, "Horizon update", |paths, report| crate::horizon::update(paths, report));
-                }
-                ui.hyperlink_to(RichText::new("Horizon on GitHub").size(12.5), "https://github.com/horizon-rust/horizon");
             });
         });
 
@@ -1403,7 +1129,7 @@ impl App {
                 ("Game folder", game.clone()),
                 ("Screenshots", game.join("screenshots")),
                 ("Logs", game.join("logs")),
-                ("Worlds (Garg Rust)", server::worlds_dir(&self.paths)),
+                ("Worlds", game.join("saves")),
             ] {
                 if ui.button(label).clicked() {
                     let _ = std::fs::create_dir_all(&dir);
@@ -1612,7 +1338,6 @@ impl eframe::App for App {
                             self.notices(ui);
                             match self.page {
                                 Page::Mods => self.mods_page(ui),
-                                Page::Worlds => self.worlds_page(ui),
                                 Page::Settings => self.settings_page(ui),
                                 Page::Accounts => self.accounts_page(ui, ctx),
                                 Page::Log => self.log_page(ui),
@@ -1635,8 +1360,8 @@ impl App {
     /// Update and error notices: flat bars with a colored edge.
     fn notices(&mut self, ui: &mut egui::Ui) {
         let update = match &self.update {
-            Update::Available(v) => Some(format!("GargClient {v} is available. Install it from Settings → Updates.")),
-            Update::Installing(v) => Some(format!("Updating GargClient to {v}…")),
+            Update::Available(v) => Some(format!("CoreClient {v} is available. Install it from Settings → Updates.")),
+            Update::Installing(v) => Some(format!("Updating CoreClient to {v}…")),
             Update::Installed(v) => Some(format!("Updated to {v}. Restarting…")),
             _ => None,
         };

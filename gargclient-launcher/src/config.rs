@@ -29,7 +29,7 @@ pub struct Config {
     pub msa_client_id: String,
     /// Modrinth project slugs to install for this version (fabric-api is always added).
     pub modrinth_mods: Vec<String>,
-    /// Local mod jars (e.g. your own build of gargclient) copied into the mods folder on launch.
+    /// Local mod jars (e.g. your own build of the CoreClient mod) copied into the mods folder on launch.
     pub local_mods: Vec<PathBuf>,
     /// Window size; None = game default.
     pub resolution: Option<(u32, u32)>,
@@ -39,16 +39,6 @@ pub struct Config {
     pub update_repo: String,
     /// Check for and install updates when the launcher starts.
     pub auto_update: bool,
-    /// "normal" = Minecraft (Java) + GargClient mod, "rust" = the Garg Rust client.
-    pub edition: String,
-    /// Server Garg Rust connects to.
-    pub server_address: String,
-    /// Garg Rust: "server" (join an address) or "singleplayer" (local world).
-    pub rust_mode: String,
-    /// Garg Rust singleplayer world to open.
-    pub selected_world: String,
-    /// The player accepted the Minecraft EULA (needed to run a local world).
-    pub eula_accepted: bool,
 }
 
 impl Default for Config {
@@ -67,20 +57,11 @@ impl Default for Config {
             download_threads: 16,
             update_repo: String::new(),
             auto_update: true,
-            edition: "normal".into(),
-            server_address: String::new(),
-            rust_mode: "server".into(),
-            selected_world: String::new(),
-            eula_accepted: false,
         }
     }
 }
 
 impl Config {
-    pub fn is_rust(&self) -> bool {
-        self.edition == "rust"
-    }
-
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config_file();
         if !file.exists() {
@@ -100,11 +81,11 @@ impl Config {
             .with_context(|| format!("writing {}", file.display()))
     }
 
-    /// Client id from the config, or the `GARGCLIENT_MSA_CLIENT_ID` environment variable.
+    /// Client id from the config, or the `CORECLIENT_MSA_CLIENT_ID` environment variable.
     pub fn client_id(&self) -> Option<String> {
         if !self.msa_client_id.trim().is_empty() {
             return Some(self.msa_client_id.trim().to_string());
         }
-        std::env::var("GARGCLIENT_MSA_CLIENT_ID").ok().filter(|s| !s.trim().is_empty())
+        std::env::var("CORECLIENT_MSA_CLIENT_ID").ok().filter(|s| !s.trim().is_empty())
     }
 }

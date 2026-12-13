@@ -1,10 +1,10 @@
 [package]
-name = "gargclient-launcher"
+name = "coreclient-launcher"
 version = "1.0.0"
 edition = "2024"
 
 [[bin]]
-name = "GargClient"
+name = "CoreClient"
 path = "src/main.rs"
 
 [profile.release]

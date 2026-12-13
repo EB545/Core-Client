@@ -10,15 +10,34 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// Uses `GARGCLIENT_HOME` if set, otherwise the OS data directory
-    /// (e.g. `%APPDATA%\gargclient\GargClient\data` on Windows).
+    /// Uses `CORECLIENT_HOME` (or the old `GARGCLIENT_HOME`) if set, otherwise the OS data
+    /// directory (e.g. `%APPDATA%\coreclient\CoreClient\data` on Windows).
     pub fn discover() -> Result<Self> {
-        if let Ok(home) = std::env::var("GARGCLIENT_HOME") {
-            return Self::at(PathBuf::from(home));
+        for var in ["CORECLIENT_HOME", "GARGCLIENT_HOME"] {
+            if let Ok(home) = std::env::var(var) {
+                return Self::at(PathBuf::from(home));
+            }
         }
-        let dirs = directories::ProjectDirs::from("dev", "gargclient", "GargClient")
+        let dirs = directories::ProjectDirs::from("dev", "coreclient", "CoreClient")
             .context("could not find a data directory for this OS")?;
-        Self::at(dirs.data_dir().to_path_buf())
+        let root = dirs.data_dir().to_path_buf();
+        // The client used to be called GargClient: move its data (accounts, settings, worlds,
+        // game files) over once so nothing has to be set up or downloaded again.
+        if !root.exists() {
+            if let Some(old) = directories::ProjectDirs::from("dev", "gargclient", "GargClient") {
+                let old = old.data_dir();
+                if old.is_dir() {
+                    if let Some(parent) = root.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if std::fs::rename(old, &root).is_err() {
+                        // Couldn't move it (e.g. a file is open): keep using the old folder.
+                        return Self::at(old.to_path_buf());
+                    }
+                }
+            }
+        }
+        Self::at(root)
     }
 
     pub fn at(root: PathBuf) -> Result<Self> {

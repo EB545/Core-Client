@@ -12,7 +12,7 @@ pub enum Event {
     Log(String),
     /// The Microsoft sign-in needs the user to enter a code.
     DeviceCode { url: String, code: String },
-    /// The game (or Garg Rust) started/stopped running.
+    /// The game started/stopped running.
     Running(bool),
 }
 
