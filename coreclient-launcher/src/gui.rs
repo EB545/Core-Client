@@ -33,7 +33,6 @@ const ACCENT_HOT: Color32 = Color32::from_rgb(102, 158, 248);
 const GOOD: Color32 = Color32::from_rgb(74, 180, 120);
 const BAD: Color32 = Color32::from_rgb(220, 80, 72);
 const RAIL: Color32 = Color32::from_rgb(12, 13, 14);
-const PANEL: Color32 = Color32::from_rgb(22, 23, 26);
 const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(9, 17, 29, 30);
 
 fn semibold(size: f32) -> FontId {
@@ -48,9 +47,9 @@ fn rt_semibold(t: impl Into<String>, size: f32) -> RichText {
 fn rt_bold(t: impl Into<String>, size: f32) -> RichText {
     RichText::new(t).font(bold(size))
 }
-/// Small all-caps section label.
+/// Small heading for a group of controls.
 fn eyebrow(t: &str) -> RichText {
-    RichText::new(t.to_uppercase()).font(semibold(11.0)).color(MUTED)
+    RichText::new(t).font(semibold(14.0)).color(TEXT)
 }
 
 /// Mods offered as one-click toggles (Modrinth slugs).
@@ -138,6 +137,11 @@ struct App {
     import_what: crate::importer::What,
     import_msg: Option<(bool, String)>,
     opt_msg: Option<(bool, String)>,
+    /// Minecraft heads of signed-in accounts, by UUID.
+    heads: std::collections::HashMap<String, egui::TextureHandle>,
+    heads_asked: std::collections::HashSet<String>,
+    heads_tx: std::sync::mpsc::Sender<(String, Vec<u8>)>,
+    heads_rx: Receiver<(String, Vec<u8>)>,
 }
 
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
@@ -152,6 +156,7 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         Ok("log") => page = Page::Log,
         _ => {}
     }
+    let (heads_tx, heads_rx) = channel();
     let app = App {
         paths,
         cfg,
@@ -192,6 +197,10 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         import_what: crate::importer::What { options: true, servers: true, resource_packs: true, shader_packs: true },
         import_msg: None,
         opt_msg: None,
+        heads: Default::default(),
+        heads_asked: Default::default(),
+        heads_tx,
+        heads_rx,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -305,9 +314,8 @@ fn apply_theme(ctx: &egui::Context) {
 fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(18))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(16))
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -404,27 +412,60 @@ fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn progress_bar(ui: &mut egui::Ui, frac: Option<f32>, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(44, 46, 51));
-    let frac = match frac {
-        Some(f) => f.clamp(0.0, 1.0),
-        None => {
-            // indeterminate: a moving segment
-            let t = (ui.input(|i| i.time) as f32 * 0.8).fract();
-            let seg = Rect::from_min_size(
-                Pos2::new(rect.left() + (rect.width() * 1.3) * t - rect.width() * 0.3, rect.top()),
-                Vec2::new(rect.width() * 0.3, rect.height()),
-            )
-            .intersect(rect);
-            p.rect_filled(seg, CornerRadius::same(2), ACCENT);
-            ui.ctx().request_repaint();
+/// A Minecraft account's head: the real skin for Microsoft accounts (once it has loaded), otherwise the
+/// first letter of the name. UUIDs that still need fetching are added to `wanted`.
+fn head(
+    ui: &mut egui::Ui,
+    heads: &std::collections::HashMap<String, egui::TextureHandle>,
+    wanted: &mut Vec<String>,
+    acc: &crate::auth::Account,
+    size: f32,
+) {
+    if !acc.offline && !acc.uuid.is_empty() {
+        if let Some(tex) = heads.get(&acc.uuid) {
+            ui.add(egui::Image::from_texture(tex).fit_to_exact_size(Vec2::splat(size)).corner_radius(CornerRadius::same(3)));
             return;
         }
-    };
-    let fill = Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
-    p.rect_filled(fill, CornerRadius::same(3), ACCENT);
+        wanted.push(acc.uuid.clone());
+    }
+    avatar(ui, &acc.name, size / 2.0);
+}
+
+impl App {
+    fn fetch_heads(&mut self, ctx: &egui::Context, wanted: Vec<String>) {
+        for uuid in wanted {
+            if !self.heads_asked.insert(uuid.clone()) {
+                continue;
+            }
+            let tx = self.heads_tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let url = format!("https://mc-heads.net/avatar/{}/64", uuid.replace('-', ""));
+                let bytes = net::client()
+                    .ok()
+                    .and_then(|http| http.get(&url).send().ok())
+                    .filter(|r| r.status().is_success())
+                    .and_then(|r| r.bytes().ok());
+                if let Some(b) = bytes {
+                    let _ = tx.send((uuid, b.to_vec()));
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    fn drain_heads(&mut self, ctx: &egui::Context) {
+        while let Ok((uuid, bytes)) = self.heads_rx.try_recv() {
+            if let Ok(img) = image::load_from_memory(&bytes) {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                // Nearest-neighbour keeps the pixels sharp.
+                let tex = ctx.load_texture(format!("head-{uuid}"), ci, egui::TextureOptions::NEAREST);
+                self.heads.insert(uuid, tex);
+            }
+        }
+    }
 }
 
 fn avatar(ui: &mut egui::Ui, name: &str, radius: f32) {
@@ -432,7 +473,7 @@ fn avatar(ui: &mut egui::Ui, name: &str, radius: f32) {
     let hue = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 360;
     let color: Color32 = egui::ecolor::Hsva::new(hue as f32 / 360.0, 0.35, 0.55, 1.0).into();
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(6), color);
+    p.rect_filled(rect, CornerRadius::same(3), color);
     let initial = name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
     p.text(rect.center(), Align2::CENTER_CENTER, initial, bold(radius), Color32::WHITE);
 }
@@ -447,10 +488,11 @@ fn short_count(n: u64) -> String {
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.label(rt_bold(title, 26.0));
-    ui.add_space(-4.0);
-    ui.label(RichText::new(subtitle).color(MUTED));
-    ui.add_space(12.0);
+    ui.label(rt_bold(title, 22.0));
+    if !subtitle.is_empty() {
+        ui.label(RichText::new(subtitle).size(13.0).color(MUTED));
+    }
+    ui.add_space(14.0);
 }
 
 // ---------- app ----------
@@ -657,11 +699,7 @@ impl App {
 
     fn mods_page(&mut self, ui: &mut egui::Ui) {
         let mc = self.cfg.minecraft_version.trim().to_string();
-        section_title(
-            ui,
-            &format!("Mods for {mc}"),
-            "Installed from Modrinth when you press Launch. Each version has its own list.",
-        );
+        section_title(ui, "Mods", &format!("For Minecraft {mc}. Downloaded from Modrinth when you press Play."));
         if self.cfg.vanilla || !fabric_version(&mc) {
             card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -879,14 +917,14 @@ impl App {
     }
 
     fn settings_page(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "Settings", "Changes are saved automatically.");
+        section_title(ui, "Settings", "");
         self.optimizer_card(ui);
         ui.add_space(6.0);
         self.import_card(ui);
         ui.add_space(6.0);
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("GAME").size(11.0).strong().color(MUTED));
+            ui.label(eyebrow("Game"));
             egui::Grid::new("game").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label("Memory");
                 ui.vertical(|ui| {
@@ -952,7 +990,7 @@ impl App {
         ui.add_space(6.0);
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("UPDATES").size(11.0).strong().color(MUTED));
+            ui.label(eyebrow("Updates"));
             egui::Grid::new("upd").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label("Version");
                 ui.label(RichText::new(format!("CoreClient {}", updater::CURRENT)).strong());
@@ -999,7 +1037,7 @@ impl App {
         ui.add_space(6.0);
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("ADVANCED").size(11.0).strong().color(MUTED));
+            ui.label(eyebrow("Advanced"));
             egui::Grid::new("adv").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
                 ui.label("Java");
                 let mut java = self.cfg.java_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1048,12 +1086,13 @@ impl App {
     }
 
     fn accounts_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        section_title(ui, "Accounts", "Pick who you play as.");
+        section_title(ui, "Accounts", "");
+        let mut wanted: Vec<String> = vec![];
 
         if let Some((url, code)) = self.device_code.clone() {
             card().stroke(Stroke::new(1.5, ACCENT)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("SIGN IN WITH MICROSOFT").size(11.0).strong().color(ACCENT_HOT));
+                ui.label(eyebrow("Sign in with Microsoft"));
                 ui.label("A browser page opened. Enter this code there:");
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&code).size(30.0).strong().monospace());
@@ -1083,7 +1122,7 @@ impl App {
                 frame.show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        avatar(ui, &a.name, 18.0);
+                        head(ui, &self.heads, &mut wanted, a, 36.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.label(RichText::new(&a.name).strong());
@@ -1120,7 +1159,7 @@ impl App {
         ui.columns(2, |cols| {
             card().show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("MICROSOFT").size(11.0).strong().color(MUTED));
+                ui.label(eyebrow("Microsoft account"));
                 ui.label(RichText::new("For online servers. Needs an Azure client id (README).").color(MUTED));
                 if ui.add_enabled(!self.busy, egui::Button::new("Sign in with Microsoft")).clicked() {
                     self.start_login(ctx);
@@ -1128,7 +1167,7 @@ impl App {
             });
             card().show(&mut cols[1], |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("OFFLINE").size(11.0).strong().color(MUTED));
+                ui.label(eyebrow("Offline account"));
                 ui.label(RichText::new("Singleplayer and offline-mode servers.").color(MUTED));
                 ui.horizontal(|ui| {
                     let w = ui.available_width() - 70.0;
@@ -1148,10 +1187,11 @@ impl App {
                 });
             });
         });
+        self.fetch_heads(ctx, wanted);
     }
 
     fn log_page(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "Log", "Launcher and game output from the last launch.");
+        section_title(ui, "Log", "Output from the last launch.");
         ui.horizontal(|ui| {
             if ui.button("Copy all").clicked() {
                 let text: Vec<&str> = self.log.iter().map(String::as_str).collect();
@@ -1215,6 +1255,7 @@ impl eframe::App for App {
         self.drain_search();
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        self.drain_heads(ctx);
 
         egui::Panel::top("top")
             .exact_size(44.0)
@@ -1320,15 +1361,6 @@ impl App {
 
 // ---------- shell: left rail + top bar (2.0 layout) ----------
 
-/// Rounded "card" frame used across the home screen.
-fn panel_frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
-}
-
 /// Whether Fabric supports a Minecraft version, judged from the number: 1.14+ and the
 /// year-numbered releases (26.x and up). The launcher double-checks with Fabric before launching.
 fn fabric_version(mc: &str) -> bool {
@@ -1341,17 +1373,6 @@ fn fabric_version(mc: &str) -> bool {
 }
 
 impl App {
-    fn version_label(&self) -> String {
-        let mc = self.cfg.minecraft_version.trim();
-        if self.cfg.vanilla || !fabric_version(mc) {
-            format!("Minecraft {mc} · Vanilla")
-        } else if self.cfg.has_coreclient_mod() {
-            format!("CoreClient {mc} · Fabric")
-        } else {
-            format!("Minecraft {mc} · Fabric")
-        }
-    }
-
     fn set_version(&mut self, v: &str) {
         if self.cfg.minecraft_version != v {
             self.cfg.minecraft_version = v.to_string();
@@ -1411,16 +1432,13 @@ impl App {
         let resp = ui.interact(r, ui.scope_id().with(("rail", label)), Sense::click());
         let on = self.page == page;
         if on {
-            p.rect_filled(r, CornerRadius::same(10), ACCENT_SOFT);
             p.rect_filled(
-                Rect::from_min_max(Pos2::new(bar.left(), r.top() + 10.0), Pos2::new(bar.left() + 3.0, r.bottom() - 10.0)),
-                CornerRadius::same(2),
-                ACCENT,
+                Rect::from_min_max(Pos2::new(bar.left(), r.top() + 12.0), Pos2::new(bar.left() + 2.0, r.bottom() - 12.0)),
+                CornerRadius::same(1),
+                TEXT,
             );
-        } else if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(10), CARD_HOVER);
         }
-        let col = if on { ACCENT } else if resp.hovered() { TEXT } else { MUTED };
+        let col = if on { TEXT } else if resp.hovered() { Color32::from_rgb(200, 203, 209) } else { Color32::from_rgb(110, 113, 120) };
         icon(p, ic, Rect::from_center_size(r.center(), Vec2::splat(20.0)), col);
         if resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.page = page;
@@ -1441,34 +1459,28 @@ impl App {
             p.image(logo.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             x += 30.0;
         }
-        let g = p.layout_no_wrap("CoreClient".into(), bold(14.0), TEXT);
+        let g = p.layout_no_wrap("CoreClient".into(), semibold(14.0), TEXT);
         p.galley(Pos2::new(x, bar.center().y - g.size().y / 2.0), g.clone(), TEXT);
-        x += g.size().x + 14.0;
-        p.line_segment([Pos2::new(x, bar.center().y - 8.0), Pos2::new(x, bar.center().y + 8.0)], Stroke::new(1.0, BORDER));
-        x += 14.0;
-        let page_name = match self.page {
-            Page::Home => "Home",
-            Page::Versions => "Versions",
-            Page::Mods => "Mods",
-            Page::Settings => "Settings",
-            Page::Accounts => "Accounts",
-            Page::Log => "Log",
-        };
-        let g = p.layout_no_wrap(page_name.into(), semibold(13.0), MUTED);
-        p.galley(Pos2::new(x, bar.center().y - g.size().y / 2.0), g, MUTED);
 
         // Account chip
         let (name, kind) = match self.store.selected() {
             Some(a) => (a.name.clone(), if a.offline { "Offline" } else { "Microsoft" }),
             None => ("Add account".to_string(), "Not signed in"),
         };
+        let selected = self.store.selected().cloned();
+        let mut wanted = vec![];
         let chip_w = 190.0;
         let chip = Rect::from_min_size(Pos2::new(bar.right() - chip_w - 12.0, bar.center().y - 15.0), Vec2::new(chip_w, 30.0));
         let resp = ui.interact(chip, ui.scope_id().with("chip"), Sense::click());
-        p.rect_filled(chip, CornerRadius::same(8), if resp.hovered() || self.page == Page::Accounts { CARD_HOVER } else { CARD });
+        if resp.hovered() || self.page == Page::Accounts {
+            p.rect_filled(chip, CornerRadius::same(6), CARD);
+        }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(chip.shrink2(Vec2::new(6.0, 3.0))));
         child.horizontal_centered(|ui| {
-            avatar(ui, &name, 11.0);
+            match &selected {
+                Some(a) => head(ui, &self.heads, &mut wanted, a, 22.0),
+                None => avatar(ui, &name, 11.0),
+            }
             ui.add_space(2.0);
             ui.label(rt_semibold(&name, 12.5).color(TEXT));
             ui.label(RichText::new(kind).size(11.0).color(MUTED));
@@ -1477,60 +1489,42 @@ impl App {
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.page = Page::Accounts;
         }
+        let ctx = ui.ctx().clone();
+        self.fetch_heads(&ctx, wanted);
     }
 
     // ---------- home ----------
 
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let full = ui.available_width();
-        let side_w = 300.0;
-        let two_cols = full > 940.0;
-        let main_w = if two_cols { full - side_w - 20.0 } else { full };
-
+        self.hero(ui, ctx, full);
+        ui.add_space(28.0);
+        let side_w = 280.0;
+        let two_cols = full > 860.0;
+        let gap = 40.0;
+        // horizontal_top adds item spacing between the columns; leave room for it.
+        let main_w = if two_cols { full - side_w - gap - ui.spacing().item_spacing.x * 2.0 } else { full };
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(main_w);
-                self.greeting(ui);
-                ui.add_space(12.0);
-                self.hero(ui, ctx, main_w);
-                ui.add_space(22.0);
-                self.news_cards(ui, main_w);
+                self.release_notes(ui);
             });
             if two_cols {
-                ui.add_space(20.0);
+                ui.add_space(gap);
                 ui.vertical(|ui| {
                     ui.set_width(side_w);
-                    self.side_panel(ui);
+                    self.home_side(ui);
                 });
             }
         });
     }
 
-    fn greeting(&mut self, ui: &mut egui::Ui) {
-        let name = self.store.selected().map(|a| a.name.clone()).unwrap_or_else(|| "player".into());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Welcome back,").size(17.0).color(MUTED));
-            ui.label(rt_bold(&name, 17.0).color(TEXT));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (text, dot) = if self.running {
-                    ("In game".to_string(), GOOD)
-                } else if self.busy {
-                    (self.stage.clone(), ACCENT)
-                } else {
-                    ("Ready".to_string(), GOOD)
-                };
-                ui.label(rt_semibold(text, 13.0).color(TEXT));
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 4.5, dot);
-            });
-        });
-    }
-
-    /// The art card with the launch button in the middle.
+    /// Header art with the title bottom-left and Play bottom-right, like a game's page in a store.
     fn hero(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, width: f32) {
-        let height = 300.0;
+        let height = 320.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
         let p = ui.painter().with_clip_rect(rect);
+        let radius = CornerRadius::same(10);
 
         if let Some(bg) = &self.bg {
             let [tw, th] = bg.resolution();
@@ -1538,105 +1532,108 @@ impl App {
             let scale = (rect.width() / tw).max(rect.height() / th);
             let (vw, vh) = (rect.width() / scale / tw, rect.height() / scale / th);
             let uv = Rect::from_min_max(
-                Pos2::new((1.0 - vw) / 2.0, (1.0 - vh) * 0.45),
-                Pos2::new((1.0 + vw) / 2.0, (1.0 - vh) * 0.45 + vh),
+                Pos2::new((1.0 - vw) / 2.0, (1.0 - vh) * 0.4),
+                Pos2::new((1.0 + vw) / 2.0, (1.0 - vh) * 0.4 + vh),
             );
-            egui::Image::from_texture(bg)
-                .uv(uv)
-                .corner_radius(CornerRadius::same(16))
-                .paint_at(ui, rect);
+            egui::Image::from_texture(bg).uv(uv).corner_radius(radius).paint_at(ui, rect);
         } else {
-            p.rect_filled(rect, CornerRadius::same(16), CARD);
+            p.rect_filled(rect, radius, CARD);
         }
-        // Soft darkening so the button pops, stronger at the bottom.
-        p.rect_filled(rect, CornerRadius::same(16), Color32::from_rgba_unmultiplied(10, 11, 12, 90));
-        let shade = |a: u8| Color32::from_rgba_unmultiplied(10, 11, 12, a);
-        let lower = Rect::from_min_max(Pos2::new(rect.left(), rect.center().y), rect.max);
-        gradient_rect(&p, lower.shrink2(Vec2::new(0.0, 0.0)), shade(0), shade(0), shade(150), shade(150));
-        p.rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+        // Fade to the page color at the bottom so the text sits on a calm area.
+        let fade_top = rect.top() + rect.height() * 0.35;
+        let c = |a: u8| Color32::from_rgba_unmultiplied(16, 17, 19, a);
+        gradient_rect(&p, Rect::from_min_max(Pos2::new(rect.left(), fade_top), rect.max), c(0), c(0), c(235), c(235));
 
-        // Launch button: main part + a version dropdown segment.
-        let bw = 320.0;
-        let bh = 66.0;
-        let btn = Rect::from_center_size(rect.center() - Vec2::new(0.0, 10.0), Vec2::new(bw, bh));
-        let main = Rect::from_min_max(btn.min, Pos2::new(btn.right() - 52.0, btn.bottom()));
-        let drop = Rect::from_min_max(Pos2::new(btn.right() - 52.0, btn.top()), btn.max);
-        let enabled = !self.busy || self.running;
-        let main_resp = ui.interact(main, ui.scope_id().with("launch"), if enabled { Sense::click() } else { Sense::hover() });
-        let drop_resp = ui.interact(drop, ui.scope_id().with("launch_drop"), if self.busy { Sense::hover() } else { Sense::click() });
-
-        let base = if self.running { BAD } else if !enabled { Color32::from_rgb(64, 66, 72) } else { ACCENT };
-        let hot = if self.running { Color32::from_rgb(232, 104, 96) } else { ACCENT_HOT };
-        p.rect_filled(main, CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, if main_resp.hovered() && enabled { hot } else { base });
-        p.rect_filled(drop, CornerRadius { nw: 0, sw: 0, ne: 14, se: 14 }, if drop_resp.hovered() && !self.busy { hot } else { base });
-        p.line_segment(
-            [Pos2::new(drop.left(), drop.top() + 12.0), Pos2::new(drop.left(), drop.bottom() - 12.0)],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
-        );
-        let fg = Color32::WHITE;
-        let title = if self.running {
-            "STOP GAME"
-        } else if self.busy {
-            "LAUNCHING…"
+        // Title + details, bottom-left
+        let mc = self.cfg.minecraft_version.trim().to_string();
+        let vanilla = self.cfg.vanilla || !fabric_version(&mc);
+        let (title, kicker) = if self.cfg.has_coreclient_mod() && !vanilla {
+            ("CoreClient".to_string(), format!("Minecraft {mc}"))
         } else {
-            "LAUNCH GAME"
+            (format!("Minecraft {mc}"), "Version".to_string())
         };
-        p.text(main.center() - Vec2::new(0.0, 9.0), Align2::CENTER_CENTER, title, bold(21.0), fg);
-        p.text(
-            main.center() + Vec2::new(0.0, 14.0),
-            Align2::CENTER_CENTER,
-            self.version_label(),
-            semibold(12.0),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 190),
-        );
-        icon(&p, Icon::Chevron, Rect::from_center_size(drop.center(), Vec2::splat(16.0)), fg);
+        let details = if self.busy && !self.running {
+            let extra = self.progress.map(|(d, t)| format!("  {d}/{t}")).unwrap_or_default();
+            format!("{}{extra}", self.stage)
+        } else if self.running {
+            "Running".to_string()
+        } else if vanilla {
+            "Vanilla, no mods".to_string()
+        } else {
+            let own = self.cfg.mods_for_version();
+            let opt = crate::optimizer::Preset::from_config(&self.cfg.optimizer);
+            let extra = if opt == crate::optimizer::Preset::Off {
+                0
+            } else {
+                crate::optimizer::PERF_MODS.iter().filter(|(s, _, _)| !own.iter().any(|m| m == s)).count()
+            };
+            let mods = own.len() + extra + 1 + usize::from(self.cfg.has_coreclient_mod());
+            let mut d = format!("Fabric · {mods} mods");
+            if opt != crate::optimizer::Preset::Off {
+                d.push_str(&format!(" · Optimizer {}", opt.label().to_lowercase()));
+            }
+            d
+        };
+        let left = rect.left() + 28.0;
+        let base = rect.bottom() - 28.0;
+        p.text(Pos2::new(left, base), Align2::LEFT_BOTTOM, &details, FontId::proportional(13.5), Color32::from_rgb(190, 193, 200));
+        p.text(Pos2::new(left, base - 22.0), Align2::LEFT_BOTTOM, &title, bold(34.0), TEXT);
+        p.text(Pos2::new(left, base - 64.0), Align2::LEFT_BOTTOM, &kicker, semibold(13.0), MUTED);
 
-        if enabled && main_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        // Play + version button, bottom-right
+        let play = Rect::from_min_size(Pos2::new(rect.right() - 28.0 - 168.0, rect.bottom() - 28.0 - 46.0), Vec2::new(168.0, 46.0));
+        let ver_w = 46.0;
+        let ver = Rect::from_min_size(Pos2::new(play.left() - 10.0 - ver_w, play.top()), Vec2::new(ver_w, 46.0));
+        let can_click = !self.busy || self.running;
+        let play_resp = ui.interact(play, ui.scope_id().with("play"), if can_click { Sense::click() } else { Sense::hover() });
+        let ver_resp = ui.interact(ver, ui.scope_id().with("ver"), if self.busy { Sense::hover() } else { Sense::click() });
+
+        let (fill, label) = if self.running {
+            (if play_resp.hovered() { Color32::from_rgb(232, 104, 96) } else { BAD }, "Stop")
+        } else if self.busy {
+            (Color32::from_rgb(58, 60, 66), "Starting…")
+        } else {
+            (if play_resp.hovered() { ACCENT_HOT } else { ACCENT }, "Play")
+        };
+        p.rect_filled(play, CornerRadius::same(8), fill);
+        p.text(play.center(), Align2::CENTER_CENTER, label, semibold(17.0), Color32::WHITE);
+
+        p.rect_filled(
+            ver,
+            CornerRadius::same(8),
+            Color32::from_rgba_unmultiplied(255, 255, 255, if ver_resp.hovered() && !self.busy { 34 } else { 20 }),
+        );
+        icon(&p, Icon::Layers, Rect::from_center_size(ver.center(), Vec2::splat(18.0)), TEXT);
+
+        if can_click && play_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             if self.running {
                 self.stop.store(true, Ordering::Relaxed);
             } else {
                 self.start_play(ctx, true);
             }
         }
-        if !self.busy && drop_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        if !self.busy && ver_resp.on_hover_text("Change version").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.ver_popup = !self.ver_popup;
         }
 
-        // Progress under the button while preparing.
+        // Progress: a thin line along the bottom edge.
         if self.busy && !self.running {
+            let track = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.bottom() - 3.0), Pos2::new(rect.right() - 10.0, rect.bottom()));
+            p.rect_filled(track, CornerRadius::same(1), Color32::from_rgba_unmultiplied(255, 255, 255, 25));
             let frac = self.progress.and_then(|(d, t)| (t > 0).then(|| d as f32 / t as f32));
-            let pr = Rect::from_min_size(Pos2::new(btn.left(), btn.bottom() + 16.0), Vec2::new(bw, 22.0));
-            let mut pui = ui.new_child(egui::UiBuilder::new().max_rect(pr));
-            progress_bar(&mut pui, frac, bw);
-            let extra = self.progress.map(|(d, t)| format!("  {d}/{t}")).unwrap_or_default();
-            p.text(
-                Pos2::new(btn.center().x, btn.bottom() + 36.0),
-                Align2::CENTER_CENTER,
-                format!("{}{extra}", self.stage),
-                FontId::proportional(12.0),
-                Color32::from_rgb(220, 224, 232),
-            );
+            let w = match frac {
+                Some(f) => track.width() * f.clamp(0.0, 1.0),
+                None => {
+                    let t = ctx.input(|i| i.time) as f32;
+                    ctx.request_repaint();
+                    track.width() * (0.2 + 0.15 * (t * 2.0).sin())
+                }
+            };
+            p.rect_filled(Rect::from_min_size(track.min, Vec2::new(w, track.height())), CornerRadius::same(1), ACCENT);
         }
-
-        // Settings cog in the corner.
-        let cog = Rect::from_min_size(rect.right_bottom() - Vec2::new(46.0, 46.0), Vec2::splat(32.0));
-        let cog_resp = ui.interact(cog, ui.scope_id().with("hero_cog"), Sense::click());
-        p.rect_filled(cog, CornerRadius::same(8), Color32::from_rgba_unmultiplied(12, 13, 14, if cog_resp.hovered() { 230 } else { 170 }));
-        icon(&p, Icon::Gear, cog.shrink(8.0), TEXT);
-        if cog_resp.on_hover_text("Launch settings").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.page = Page::Settings;
-        }
-
-        // Badge in the top-left corner: what will start.
-        let badge_text = if self.cfg.has_coreclient_mod() && !self.cfg.vanilla { "CoreClient HUD on" } else { "No CoreClient HUD on this version" };
-        let g = p.layout_no_wrap(badge_text.into(), semibold(11.5), TEXT);
-        let badge = Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), g.size() + Vec2::new(18.0, 10.0));
-        p.rect_filled(badge, CornerRadius::same(8), Color32::from_rgba_unmultiplied(12, 13, 14, 180));
-        p.circle_filled(Pos2::new(badge.left() + 9.0, badge.center().y), 3.0, if self.cfg.has_coreclient_mod() && !self.cfg.vanilla { GOOD } else { MUTED });
-        p.galley(Pos2::new(badge.left() + 15.0, badge.top() + 5.0), g, TEXT);
 
         if self.ver_popup {
-            self.version_popup(ctx, Pos2::new(drop.right() - 240.0, btn.bottom() + 8.0));
+            self.version_popup(ctx, Pos2::new(ver.left(), ver.bottom() + 8.0));
         }
     }
 
@@ -1704,185 +1701,141 @@ impl App {
         }
     }
 
-    /// Release notes from GitHub as cards.
-    fn news_cards(&mut self, ui: &mut egui::Ui, width: f32) {
+    /// Release notes from GitHub as a plain list.
+    fn release_notes(&mut self, ui: &mut egui::Ui) {
+        let repo = updater::normalize_repo(&self.cfg.update_repo);
         ui.horizontal(|ui| {
-            ui.label(rt_bold("What's new", 17.0).color(TEXT));
-            if let Some(repo) = updater::normalize_repo(&self.cfg.update_repo) {
+            ui.label(rt_semibold("Release notes", 15.0).color(TEXT));
+            if let Some(repo) = &repo {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.link(RichText::new("All releases").size(12.5).color(MUTED)).clicked() {
+                    if ui.link(RichText::new("View all").size(12.5).color(MUTED)).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://github.com/{repo}/releases")));
                     }
                 });
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
 
-        let items: Vec<updater::NewsItem> = if self.news_items.is_empty() {
-            let (title, notes) = self.news.clone().unwrap_or_else(|| {
-                (
-                    format!("CoreClient {}", updater::CURRENT),
-                    "Set your GitHub repo in Settings to see release notes here.".into(),
-                )
-            });
-            vec![updater::NewsItem { version: updater::CURRENT.into(), title, notes, date: String::new() }]
-        } else {
-            self.news_items.clone()
-        };
-
-        let gap = 14.0;
-        let cols = if width > 620.0 { 2 } else { 1 };
-        let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
-        let repo = updater::normalize_repo(&self.cfg.update_repo);
-        for row in items.chunks(cols) {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (i, item) in row.iter().enumerate() {
-                    let resp = news_card(ui, item, card_w, i);
-                    if let Some(repo) = &repo
-                        && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                    {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                            "https://github.com/{repo}/releases/tag/v{}",
-                            item.version
-                        )));
-                    }
-                }
-            });
-            ui.add_space(gap);
+        if self.news_items.is_empty() {
+            let text = if repo.is_some() {
+                "Loading release notes…"
+            } else {
+                "Set your GitHub repo in Settings to see release notes here."
+            };
+            ui.label(RichText::new(text).size(13.0).color(MUTED));
+            return;
+        }
+        let items = self.news_items.clone();
+        let w = ui.available_width();
+        for (i, item) in items.iter().enumerate() {
+            let first = item
+                .notes
+                .lines()
+                .map(|l| l.trim_start_matches(['#', '*', '-', ' ']).trim())
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_string();
+            let h = if first.is_empty() { 44.0 } else { 62.0 };
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+            let p = ui.painter();
+            if resp.hovered() {
+                p.rect_filled(r.expand2(Vec2::new(8.0, 0.0)), CornerRadius::same(6), CARD);
+            }
+            p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, BORDER));
+            let ver_col = if i == 0 { ACCENT } else { MUTED };
+            p.text(Pos2::new(r.left(), r.top() + 22.0), Align2::LEFT_CENTER, format!("v{}", item.version), semibold(13.0), ver_col);
+            p.text(Pos2::new(r.left() + 64.0, r.top() + 22.0), Align2::LEFT_CENTER, &item.title, semibold(14.0), TEXT);
+            p.text(Pos2::new(r.right(), r.top() + 22.0), Align2::RIGHT_CENTER, &item.date, FontId::proportional(12.0), MUTED);
+            if !first.is_empty() {
+                let g = p.layout_no_wrap(first, FontId::proportional(12.5), MUTED);
+                let clip = Rect::from_min_max(Pos2::new(r.left() + 64.0, r.top()), r.max);
+                p.with_clip_rect(clip).galley(Pos2::new(r.left() + 64.0, r.top() + 36.0), g, MUTED);
+            }
+            if let Some(repo) = &repo
+                && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://github.com/{repo}/releases/tag/v{}", item.version)));
+            }
         }
     }
 
-    /// Right column: what's about to launch, controls, folders.
-    fn side_panel(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(42.0);
-        panel_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(eyebrow("Your setup"));
-            ui.add_space(6.0);
-            let mc = self.cfg.minecraft_version.clone();
-            let loader = if self.cfg.vanilla || !fabric_version(&mc) { "Vanilla".to_string() } else { "Fabric".to_string() };
-            let mods = if loader == "Vanilla" {
-                "None".to_string()
-            } else {
-                let n = 1 + self.cfg.modrinth_mods.len() + usize::from(self.cfg.has_coreclient_mod());
-                format!("{n} mods")
-            };
-            let rows = [
-                ("Version", mc.clone()),
-                ("Loader", loader),
-                ("Mods", mods),
-                ("Memory", format!("{:.1} GB", self.cfg.memory_mb as f32 / 1024.0)),
-                ("HUD", if self.cfg.has_coreclient_mod() && !self.cfg.vanilla { "CoreClient".into() } else { "Not on this version".into() }),
-                ("Optimizer", crate::optimizer::Preset::from_config(&self.cfg.optimizer).label().to_string()),
-            ];
-            for (k, v) in rows {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(k).size(13.0).color(MUTED));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(rt_semibold(v, 13.0).color(TEXT));
-                    });
-                });
-            }
-            ui.add_space(6.0);
-            if ui.add_sized([ui.available_width(), 30.0], egui::Button::new("Change version")).clicked() {
-                self.page = Page::Versions;
-            }
-        });
-        ui.add_space(14.0);
-        panel_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mc = self.cfg.minecraft_version.clone();
-            ui.label(eyebrow(&format!("Mods for {mc}")));
-            ui.add_space(4.0);
-            if self.cfg.vanilla || !fabric_version(&mc) {
-                ui.label(RichText::new("This version starts without mods.").size(13.0).color(MUTED));
-            } else {
-                let list = self.cfg.mods_for_version();
-                let mut remove = None;
-                let mut names: Vec<(String, Option<String>)> = vec![("Fabric API".into(), None)];
-                if self.cfg.has_coreclient_mod() {
-                    names.push(("CoreClient".into(), None));
-                }
-                for slug in &list {
-                    let name = RECOMMENDED
-                        .iter()
-                        .find(|(s, _, _)| s == slug)
-                        .map(|(_, n, _)| n.to_string())
-                        .unwrap_or_else(|| slug.clone());
-                    names.push((name, Some(slug.clone())));
-                }
-                for (name, slug) in names {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(name).size(13.0).color(TEXT));
-                        if let Some(slug) = slug {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(egui::Button::new(RichText::new("×").size(13.0).color(MUTED)).frame(false))
-                                    .on_hover_text("Remove")
-                                    .clicked()
-                                {
-                                    remove = Some(slug);
-                                }
-                            });
-                        }
-                    });
-                }
-                if let Some(slug) = remove {
-                    self.cfg.mods_for_version_mut().retain(|m| m != &slug);
-                    self.dirty = true;
-                }
-                ui.add_space(6.0);
-                if ui
-                    .add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new("Add mods from Modrinth").color(Color32::WHITE)).fill(ACCENT))
-                    .clicked()
-                {
+    /// Right column on the home page: this version's mods and folders.
+    fn home_side(&mut self, ui: &mut egui::Ui) {
+        let mc = self.cfg.minecraft_version.clone();
+        ui.horizontal(|ui| {
+            ui.label(rt_semibold("Mods", 15.0).color(TEXT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.link(RichText::new("Manage").size(12.5).color(MUTED)).clicked() {
                     self.page = Page::Mods;
-                }
-            }
-        });
-        ui.add_space(14.0);
-        panel_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(eyebrow("Folders"));
-            ui.add_space(4.0);
-            let game = self.paths.instance(&self.cfg.instance_for_version());
-            ui.horizontal_wrapped(|ui| {
-                for (label, dir) in [
-                    ("Game", game.clone()),
-                    ("Screenshots", game.join("screenshots")),
-                    ("Worlds", game.join("saves")),
-                    ("Mods", game.join("mods")),
-                ] {
-                    if ui.button(label).clicked() {
-                        let _ = std::fs::create_dir_all(&dir);
-                        let _ = open::that(dir);
-                    }
                 }
             });
         });
+        ui.add_space(6.0);
+        if self.cfg.vanilla || !fabric_version(&mc) {
+            ui.label(RichText::new(format!("Minecraft {mc} starts without mods.")).size(13.0).color(MUTED));
+        } else {
+            let mut names: Vec<String> = vec!["Fabric API".into()];
+            if self.cfg.has_coreclient_mod() {
+                names.push("CoreClient".into());
+            }
+            for slug in self.cfg.mods_for_version() {
+                names.push(
+                    RECOMMENDED
+                        .iter()
+                        .find(|(s, _, _)| *s == slug)
+                        .map(|(_, n, _)| n.to_string())
+                        .unwrap_or(slug),
+                );
+            }
+            if crate::optimizer::Preset::from_config(&self.cfg.optimizer) != crate::optimizer::Preset::Off {
+                for (slug, name, _) in crate::optimizer::PERF_MODS {
+                    if !self.cfg.mods_for_version().iter().any(|m| m == slug) {
+                        names.push(format!("{name} (optimizer)"));
+                    }
+                }
+            }
+            for n in names {
+                ui.label(RichText::new(n).size(13.0).color(Color32::from_rgb(200, 203, 209)));
+            }
+            ui.add_space(4.0);
+            if ui.link(RichText::new("Add mods").size(13.0).color(ACCENT)).clicked() {
+                self.page = Page::Mods;
+            }
+        }
+
+        ui.add_space(22.0);
+        ui.label(rt_semibold("Folders", 15.0).color(TEXT));
+        ui.add_space(6.0);
+        let game = self.paths.instance(&self.cfg.instance_for_version());
+        for (label, dir) in [
+            ("Game folder", game.clone()),
+            ("Screenshots", game.join("screenshots")),
+            ("Worlds", game.join("saves")),
+            ("Resource packs", game.join("resourcepacks")),
+        ] {
+            if ui.link(RichText::new(label).size(13.0).color(Color32::from_rgb(200, 203, 209))).clicked() {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = open::that(dir);
+            }
+        }
     }
 
     // ---------- versions page ----------
 
     fn versions_page(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "Versions", "Pick the Minecraft version to launch. Each version keeps its own mods and settings.");
+        section_title(ui, "Versions", "");
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.ver_search)
-                    .hint_text("Search, e.g. 1.21 or 1.8.9")
-                    .desired_width(260.0),
-            );
-            ui.add_space(16.0);
+            ui.add(egui::TextEdit::singleline(&mut self.ver_search).hint_text("Search").desired_width(220.0));
+            ui.add_space(18.0);
             if switch(ui, &mut self.cfg.vanilla).changed() {
                 self.dirty = true;
             }
-            ui.label(RichText::new("Launch without mods (vanilla)").color(TEXT));
+            ui.label(RichText::new("Start without mods").size(13.0).color(TEXT));
         });
-        ui.add_space(12.0);
+        ui.add_space(14.0);
 
         if self.versions.is_empty() {
-            ui.label(RichText::new(if self.ver_rx.is_some() { "Loading the version list…" } else { "Couldn't load the version list. Check your connection." }).color(MUTED));
+            ui.label(RichText::new(if self.ver_rx.is_some() { "Loading versions…" } else { "Couldn't load the version list." }).color(MUTED));
             if self.ver_rx.is_none() && ui.button("Try again").clicked() {
                 let ctx = ui.ctx().clone();
                 self.load_versions(&ctx);
@@ -1892,88 +1845,40 @@ impl App {
 
         let q = self.ver_search.trim().to_lowercase();
         let list: Vec<String> = self.versions.iter().filter(|v| q.is_empty() || v.contains(&q)).cloned().collect();
+        // Group by major version: "26.1", "1.21", "1.20", ...
+        let group_of = |v: &str| v.split('.').take(2).collect::<Vec<_>>().join(".");
         let mut pick = None;
-        let w = ui.available_width();
-        let cols = if w > 760.0 { 3 } else { 2 };
-        let gap = 10.0;
-        let cell_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
-        for row in list.chunks(cols) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for v in row {
-                    let on = self.cfg.minecraft_version == *v;
-                    let (tag, tag_col) = if v.starts_with("26.1") {
-                        ("CoreClient HUD", ACCENT)
-                    } else if fabric_version(v) {
-                        ("Fabric", GOOD)
-                    } else {
-                        ("Vanilla", MUTED)
-                    };
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(cell_w, 48.0), Sense::click());
-                    let p = ui.painter();
-                    p.rect_filled(r, CornerRadius::same(10), if on { ACCENT_SOFT } else if resp.hovered() { CARD_HOVER } else { CARD });
-                    p.rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0, if on { ACCENT } else { BORDER }), egui::StrokeKind::Inside);
-                    p.text(r.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, v, bold(15.0), if on { ACCENT } else { TEXT });
-                    let g = p.layout_no_wrap(tag.into(), semibold(11.0), tag_col);
-                    let pill = Rect::from_min_size(
-                        Pos2::new(r.right() - 14.0 - g.size().x - 14.0, r.center().y - 10.0),
-                        Vec2::new(g.size().x + 14.0, 20.0),
-                    );
-                    p.rect_filled(pill, CornerRadius::same(10), tag_col.gamma_multiply(0.18));
-                    p.galley(Pos2::new(pill.left() + 7.0, pill.center().y - g.size().y / 2.0), g, tag_col);
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        pick = Some(v.clone());
-                    }
-                }
-            });
-            ui.add_space(gap);
+        let w = ui.available_width().min(640.0);
+        let mut last_group = String::new();
+        for v in &list {
+            let g = group_of(v);
+            if g != last_group {
+                ui.add_space(if last_group.is_empty() { 0.0 } else { 12.0 });
+                ui.label(RichText::new(&g).font(semibold(12.5)).color(MUTED));
+                ui.add_space(2.0);
+                last_group = g;
+            }
+            let on = self.cfg.minecraft_version == *v;
+            let tag = if v.starts_with("26.1") { "CoreClient" } else if fabric_version(v) { "Fabric" } else { "Vanilla" };
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+            let p = ui.painter();
+            if on || resp.hovered() {
+                p.rect_filled(r, CornerRadius::same(6), if on { CARD_HOVER } else { CARD });
+            }
+            if on {
+                p.rect_filled(Rect::from_min_size(r.min + Vec2::new(0.0, 8.0), Vec2::new(2.0, 16.0)), CornerRadius::same(1), ACCENT);
+            }
+            p.text(r.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, v, semibold(14.0), if on { TEXT } else { Color32::from_rgb(200, 203, 209) });
+            p.text(r.right_center() - Vec2::new(12.0, 0.0), Align2::RIGHT_CENTER, tag, FontId::proportional(12.5), MUTED);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                pick = Some(v.clone());
+            }
         }
         if let Some(v) = pick {
             self.set_version(&v);
             self.page = Page::Home;
         }
     }
-}
-
-/// One news card: version pill, title, date and the first line of the notes. Flat, no banner.
-fn news_card(ui: &mut egui::Ui, item: &updater::NewsItem, width: f32, index: usize) -> egui::Response {
-    let height = 112.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let p = ui.painter().with_clip_rect(rect);
-    p.rect_filled(rect, CornerRadius::same(12), if resp.hovered() { CARD_HOVER } else { CARD });
-    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
-
-    let x = rect.left() + 16.0;
-    let mut y = rect.top() + 16.0;
-    // Version pill; the newest release gets the accent.
-    let pill_col = if index == 0 { ACCENT } else { MUTED };
-    let g = p.layout_no_wrap(format!("v{}", item.version), semibold(11.5), pill_col);
-    let pill = Rect::from_min_size(Pos2::new(x, y), g.size() + Vec2::new(14.0, 6.0));
-    p.rect_filled(pill, CornerRadius::same(6), pill_col.gamma_multiply(0.16));
-    p.galley(Pos2::new(pill.left() + 7.0, pill.top() + 3.0), g, pill_col);
-    if !item.date.is_empty() {
-        p.text(
-            Pos2::new(rect.right() - 16.0, pill.center().y),
-            Align2::RIGHT_CENTER,
-            &item.date,
-            FontId::proportional(12.0),
-            MUTED,
-        );
-    }
-    y = pill.bottom() + 10.0;
-
-    let title = p.layout_no_wrap(item.title.clone(), semibold(15.0), TEXT);
-    p.galley(Pos2::new(x, y), title, TEXT);
-    y += 22.0;
-    let first = item
-        .notes
-        .lines()
-        .map(|l| l.trim_start_matches(['#', '*', '-', ' ']).trim())
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    let g = p.layout(first.to_string(), FontId::proportional(12.5), MUTED, width - 32.0);
-    p.galley(Pos2::new(x, y), g, MUTED);
-    resp
 }
 
 // ---------- optimizer + import ----------
@@ -1986,59 +1891,64 @@ impl App {
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(eyebrow("Optimizer"));
-            ui.label(
-                RichText::new(
-                    "Works like the optimizers in other clients: performance mods, tuned Java, higher game priority and lighter video settings.",
-                )
-                .color(MUTED),
-            );
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                for p in [Preset::Off, Preset::Balanced, Preset::MaxFps] {
-                    let on = preset == p;
-                    let btn = egui::Button::new(RichText::new(p.label()).color(if on { Color32::WHITE } else { TEXT }))
-                        .fill(if on { ACCENT } else { CARD_HOVER })
-                        .min_size(Vec2::new(110.0, 30.0));
-                    if ui.add(btn).clicked() && !on {
-                        self.cfg.optimizer = p.as_config().into();
-                        self.opt_msg = None;
-                        self.dirty = true;
-                    }
+            // Segmented control: three joined buttons.
+            let opts = [Preset::Off, Preset::Balanced, Preset::MaxFps];
+            let seg_w = 96.0;
+            let (row, _) = ui.allocate_exact_size(Vec2::new(seg_w * 3.0, 30.0), Sense::hover());
+            ui.painter().rect_filled(row, CornerRadius::same(6), CARD_HOVER);
+            for (i, p) in opts.into_iter().enumerate() {
+                let r = Rect::from_min_size(row.min + Vec2::new(seg_w * i as f32, 0.0), Vec2::new(seg_w, 30.0)).shrink(2.0);
+                let resp = ui.interact(r, ui.scope_id().with(("opt", i)), Sense::click());
+                let on = preset == p;
+                if on {
+                    ui.painter().rect_filled(r, CornerRadius::same(5), Color32::from_rgb(52, 54, 60));
                 }
-            });
-            ui.add_space(8.0);
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    p.label(),
+                    semibold(13.0),
+                    if on || resp.hovered() { TEXT } else { MUTED },
+                );
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+                    self.cfg.optimizer = p.as_config().into();
+                    self.opt_msg = None;
+                    self.dirty = true;
+                }
+            }
+            ui.add_space(10.0);
+            let mods: Vec<&str> = optimizer::PERF_MODS.iter().map(|(_, n, _)| *n).collect();
+            let text = match preset {
+                Preset::Off => "The game starts with only your own mods and settings.".to_string(),
+                _ => format!(
+                    "Adds {} to this version, tunes Java's garbage collector and runs the game at above-normal priority.",
+                    mods.join(", ")
+                ),
+            };
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(MUTED)).wrap());
             if preset == Preset::Off {
-                ui.label(RichText::new("Off: the game starts with only your own mods and settings.").color(MUTED));
                 return;
             }
-            let mods: Vec<&str> = optimizer::PERF_MODS.iter().map(|(_, n, _)| *n).collect();
-            for line in [
-                format!("Adds performance mods: {}", mods.join(", ")),
-                "Tunes Java's memory cleanup and starts the game at above-normal priority".to_string(),
-                if preset == Preset::MaxFps {
-                    "Video: render distance 8, fast graphics, minimal particles, no clouds, no smooth lighting".to_string()
-                } else {
-                    "Video: render distance 12, fewer particles, fast clouds, no entity shadows".to_string()
-                },
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("✓").color(GOOD));
-                    ui.add(egui::Label::new(RichText::new(line).size(13.0).color(TEXT)).wrap());
-                });
-            }
             if !fabric_version(&self.cfg.minecraft_version) || self.cfg.vanilla {
-                ui.label(RichText::new("This version runs without Fabric, so only the Java and video parts apply.").size(12.0).color(MUTED));
+                ui.label(RichText::new("This version runs without Fabric, so the mods are skipped.").size(12.5).color(MUTED));
             }
+            let video = if preset == Preset::MaxFps {
+                "Max FPS video settings: render distance 8, fast graphics, minimal particles, no clouds or smooth lighting."
+            } else {
+                "Balanced video settings: render distance 12, fewer particles, fast clouds, no entity shadows."
+            };
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new(video).size(13.0).color(MUTED)).wrap());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                let label = format!("Apply {} video settings", preset.label());
-                if ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                if ui.button("Apply video settings").clicked() {
                     self.opt_msg = Some(match optimizer::apply(&game, preset) {
                         Ok(n) => (true, format!("Applied {n} video settings to Minecraft {}. Your old settings are backed up.", self.cfg.minecraft_version)),
                         Err(e) => (false, format!("Couldn't apply: {e:#}")),
                     });
                 }
-                if optimizer::has_backup(&game) && ui.button("Restore my old video settings").clicked() {
+                if optimizer::has_backup(&game) && ui.button("Undo").on_hover_text("Put back your video settings from before").clicked() {
                     self.opt_msg = Some(match optimizer::restore(&game) {
                         Ok(_) => (true, "Restored your settings from before the optimizer.".into()),
                         Err(e) => (false, format!("Couldn't restore: {e:#}")),
@@ -2048,7 +1958,6 @@ impl App {
             if let Some((ok, msg)) = &self.opt_msg {
                 ui.label(RichText::new(msg).size(12.5).color(if *ok { GOOD } else { BAD }));
             }
-            ui.label(RichText::new("Video settings change only when you press Apply, never on their own.").size(12.0).color(MUTED));
         });
     }
 
@@ -2063,7 +1972,7 @@ impl App {
             ui.label(eyebrow("Import from another launcher"));
             ui.label(
                 RichText::new(format!(
-                    "Copy your keybinds, video settings, server list and packs into Minecraft {mc}. Your current files are backed up first."
+                    "Copies keybinds, video settings, servers and packs into Minecraft {mc}. Your current files are backed up."
                 ))
                 .color(MUTED),
             );
@@ -2150,7 +2059,7 @@ impl App {
                 ui.label(RichText::new(msg).size(12.5).color(if *ok { GOOD } else { BAD }));
             }
             ui.label(
-                RichText::new("HUD layouts from Lunar, Feather or Badlion use their own private formats, so they can't be imported.")
+                RichText::new("Lunar, Feather and Badlion HUD layouts use their own formats and can't be imported.")
                     .size(12.0)
                     .color(MUTED),
             );
