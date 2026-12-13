@@ -142,6 +142,10 @@ struct App {
     heads_asked: std::collections::HashSet<String>,
     heads_tx: std::sync::mpsc::Sender<(String, Vec<u8>)>,
     heads_rx: Receiver<(String, Vec<u8>)>,
+    /// The selected version's title-screen panorama, read from its client jar.
+    pano: Option<(String, egui::TextureHandle)>,
+    pano_rx: Option<Receiver<(String, Option<egui::ColorImage>)>>,
+    pano_tried: std::collections::HashSet<String>,
 }
 
 pub fn run(paths: Paths, cfg: Config) -> Result<()> {
@@ -201,6 +205,9 @@ pub fn run(paths: Paths, cfg: Config) -> Result<()> {
         heads_asked: Default::default(),
         heads_tx,
         heads_rx,
+        pano: None,
+        pano_rx: None,
+        pano_tried: Default::default(),
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -1256,6 +1263,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.drain_heads(ctx);
+        self.drain_pano(ctx);
 
         egui::Panel::top("top")
             .exact_size(44.0)
@@ -1526,7 +1534,28 @@ impl App {
         let p = ui.painter().with_clip_rect(rect);
         let radius = CornerRadius::same(10);
 
-        if let Some(bg) = &self.bg {
+        let mc_now = self.cfg.minecraft_version.trim().to_string();
+        self.request_pano(ctx, &mc_now);
+        if let Some((_, pano)) = self.pano.as_ref().filter(|(v, _)| *v == mc_now) {
+            // The strip holds the 360-degree ring twice, so a window of up to half its width always fits.
+            let [tw, th] = pano.resolution();
+            let aspect = rect.width() / rect.height();
+            let mut vw = aspect * th as f32 / tw as f32;
+            let mut vh = 1.0;
+            if vw > 0.5 {
+                vh = 0.5 / vw;
+                vw = 0.5;
+            }
+            // One full turn every three minutes, like the title screen.
+            let t = ctx.input(|i| i.time);
+            let u0 = ((t / 180.0).fract() * 0.5) as f32;
+            let y0 = (1.0 - vh) / 2.0;
+            let uv = Rect::from_min_max(Pos2::new(u0, y0), Pos2::new(u0 + vw, y0 + vh));
+            egui::Image::from_texture(pano).uv(uv).corner_radius(radius).paint_at(ui, rect);
+            if self.page == Page::Home {
+                ctx.request_repaint_after(std::time::Duration::from_millis(33));
+            }
+        } else if let Some(bg) = &self.bg {
             let [tw, th] = bg.resolution();
             let (tw, th) = (tw as f32, th as f32);
             let scale = (rect.width() / tw).max(rect.height() / th);
@@ -2064,5 +2093,148 @@ impl App {
                     .color(MUTED),
             );
         });
+    }
+}
+
+// ---------- title-screen panorama ----------
+
+const PANO_FACE: u32 = 512;
+
+/// One face of a version's title panorama. Modern versions keep the real images in the downloaded asset
+/// store (the jar only has 1x1 placeholders); old versions such as 1.8.9 keep them in the jar.
+fn panorama_face(paths: &Paths, mc: &str, i: u32) -> anyhow::Result<image::RgbaImage> {
+    let key = format!("minecraft/textures/gui/title/background/panorama_{i}.png");
+
+    // 1. The asset store, via this version's asset index.
+    let from_assets = (|| -> anyhow::Result<image::RgbaImage> {
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(paths.version_dir(mc).join(format!("{mc}.json")))?)?;
+        let index_id = json["assetIndex"]["id"].as_str().ok_or_else(|| anyhow::anyhow!("no asset index"))?;
+        let index: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(paths.assets().join("indexes").join(format!("{index_id}.json")))?)?;
+        let hash = index["objects"][&key]["hash"].as_str().ok_or_else(|| anyhow::anyhow!("not in index"))?;
+        let bytes = std::fs::read(paths.assets().join("objects").join(&hash[..2]).join(hash))?;
+        Ok(image::load_from_memory(&bytes)?.to_rgba8())
+    })();
+    if let Ok(img) = from_assets
+        && img.width() > 1
+    {
+        return Ok(img);
+    }
+
+    // 2. The client jar.
+    let jar = paths.version_dir(mc).join(format!("{mc}.jar"));
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&jar)?)?;
+    let mut entry = zip.by_name(&format!("assets/{key}"))?;
+    let mut bytes = vec![];
+    std::io::Read::read_to_end(&mut entry, &mut bytes)?;
+    let img = image::load_from_memory(&bytes)?.to_rgba8();
+    anyhow::ensure!(img.width() > 1, "only a placeholder in the jar");
+    Ok(img)
+}
+
+/// The four side faces of the panorama laid out as one strip, twice over (0 1 2 3 0 1 2 3),
+/// so the launcher can pan across it without a seam.
+fn panorama_strip(paths: &Paths, mc: &str) -> anyhow::Result<egui::ColorImage> {
+    let mut faces = vec![];
+    for i in 0..4 {
+        let img = panorama_face(paths, mc, i)?;
+        faces.push(image::imageops::resize(&img, PANO_FACE, PANO_FACE, image::imageops::FilterType::Triangle));
+    }
+    let mut strip = image::RgbaImage::new(PANO_FACE * 8, PANO_FACE);
+    for k in 0..8u32 {
+        image::imageops::replace(&mut strip, &faces[(k % 4) as usize], (k * PANO_FACE) as i64, 0);
+    }
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [strip.width() as usize, strip.height() as usize],
+        strip.as_raw(),
+    ))
+}
+
+impl App {
+    /// Start loading the panorama for `mc` if its jar is on disk and it hasn't been tried yet.
+    fn request_pano(&mut self, ctx: &egui::Context, mc: &str) {
+        if self.pano.as_ref().is_some_and(|(v, _)| v == mc) || self.pano_rx.is_some() || self.pano_tried.contains(mc) {
+            return;
+        }
+        let jar = self.paths.version_dir(mc).join(format!("{mc}.jar"));
+        if !jar.is_file() || self.busy {
+            return; // not downloaded yet (or downloading now); try again after the launch
+        }
+        self.pano_tried.insert(mc.to_string());
+        let (tx, rx) = channel();
+        self.pano_rx = Some(rx);
+        let mc = mc.to_string();
+        let ctx = ctx.clone();
+        let paths = self.paths.clone();
+        std::thread::spawn(move || {
+            let img = panorama_strip(&paths, &mc).ok();
+            let _ = tx.send((mc, img));
+            ctx.request_repaint();
+        });
+    }
+
+    fn drain_pano(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.pano_rx else { return };
+        if let Ok((mc, img)) = rx.try_recv() {
+            if let Some(img) = img {
+                let tex = ctx.load_texture(format!("pano-{mc}"), img, egui::TextureOptions::LINEAR);
+                self.pano = Some((mc, tex));
+            }
+            self.pano_rx = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panorama_strip_repeats_the_four_side_faces() {
+        let dir = std::env::temp_dir().join(format!("cc-pano-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::at(dir.clone()).unwrap();
+        let mc = "26.1.2";
+        std::fs::create_dir_all(paths.version_dir(mc)).unwrap();
+        std::fs::write(paths.version_dir(mc).join(format!("{mc}.json")), r#"{"assetIndex":{"id":"30"}}"#).unwrap();
+        // Flat colours so the faces can be told apart after scaling. Face 0 lives in the asset store,
+        // faces 1-3 only in the jar (like an older version), to check both paths.
+        let colours = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]];
+        let png = |c: [u8; 4], size: u32| {
+            let img = image::RgbaImage::from_pixel(size, size, image::Rgba(c));
+            let mut out = std::io::Cursor::new(vec![]);
+            img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        let hash = "ab".to_string() + &"0".repeat(38);
+        std::fs::create_dir_all(paths.assets().join("indexes")).unwrap();
+        std::fs::write(
+            paths.assets().join("indexes/30.json"),
+            format!(r#"{{"objects":{{"minecraft/textures/gui/title/background/panorama_0.png":{{"hash":"{hash}","size":1}}}}}}"#),
+        )
+        .unwrap();
+        std::fs::create_dir_all(paths.assets().join("objects/ab")).unwrap();
+        std::fs::write(paths.assets().join("objects/ab").join(&hash), png(colours[0], 16)).unwrap();
+        {
+            let f = std::fs::File::create(paths.version_dir(mc).join(format!("{mc}.jar"))).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let o = zip::write::SimpleFileOptions::default();
+            for (i, c) in colours.iter().enumerate() {
+                // face 0 in the jar is a 1x1 placeholder, like in modern versions
+                let size = if i == 0 { 1 } else { 16 };
+                z.start_file(format!("assets/minecraft/textures/gui/title/background/panorama_{i}.png"), o).unwrap();
+                std::io::Write::write_all(&mut z, &png(if i == 0 { [0, 0, 0, 255] } else { *c }, size)).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let strip = panorama_strip(&paths, mc).unwrap();
+        assert_eq!(strip.size(), [(PANO_FACE * 8) as usize, PANO_FACE as usize]);
+        let at = |face: u32| strip[((face * PANO_FACE + PANO_FACE / 2) as usize, (PANO_FACE / 2) as usize)];
+        assert_eq!(at(0), Color32::from_rgb(255, 0, 0)); // from the asset store, not the placeholder
+        assert_eq!(at(1), Color32::from_rgb(0, 255, 0));
+        assert_eq!(at(3), Color32::from_rgb(255, 255, 0));
+        assert_eq!(at(4), Color32::from_rgb(255, 0, 0)); // second loop starts again at face 0
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
