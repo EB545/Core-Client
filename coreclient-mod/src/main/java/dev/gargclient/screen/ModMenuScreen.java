@@ -95,16 +95,16 @@ public final class ModMenuScreen extends Screen {
 		int headerH = 28;
 		int sideW = Math.min(112, pw / 4);
 
-		g.fill(px, py, px + pw, py + ph, PANEL);
-		g.fill(px, py, px + pw, py + headerH, HEADER);
+		roundFill(g, px, py, pw, ph, R_BIG, PANEL);
+		roundFill(g, px, py, pw, headerH, R_BIG, TL | TR, HEADER);
 		g.fill(px, py + headerH, px + pw, py + headerH + 1, DIVIDER);
 
 		// Wordmark
 		int accent = GargConfig.get().accentColor;
 		int lx = px + 10;
 		int ly = py + 10;
-		g.outline(lx, ly - 2, 12, 12, accent);
-		g.fill(lx + 3, ly + 1, lx + 9, ly + 7, accent);
+		roundOutline(g, lx, ly - 2, 12, 12, R_MED, accent);
+		roundFill(g, lx + 3, ly + 1, 6, 6, R_SMALL, accent);
 		spaced(g, "CORE", lx + 18, ly, TEXT, 1);
 		spaced(g, "CLIENT", lx + 18 + spacedWidth("CORE", 1) + 3, ly, accent, 1);
 
@@ -123,14 +123,14 @@ public final class ModMenuScreen extends Screen {
 		// Close
 		int cx = px + pw - 22;
 		boolean closeHover = inside(mouseX, mouseY, cx, py + 6, 16, 16);
-		g.fill(cx, py + 6, cx + 16, py + 22, closeHover ? 0x60FFFFFF : 0x30FFFFFF);
-		g.outline(cx, py + 6, 16, 16, LINE);
+		roundFill(g, cx, py + 6, 16, 16, R_MED, closeHover ? 0x60FFFFFF : 0x30FFFFFF);
+		roundOutline(g, cx, py + 6, 16, 16, R_MED, LINE);
 		g.centeredText(this.font, "x", cx + 8, py + 9, TEXT);
 		hits.add(new Hit(cx, py + 6, 16, 16, this::onClose));
 
 		// Sidebar
 		int sy = py + headerH + 1;
-		g.fill(px, sy, px + sideW, py + ph, SIDE);
+		roundFill(g, px, sy, sideW, py + ph - sy, R_BIG, BL, SIDE);
 		g.fill(px + sideW, sy, px + sideW + 1, py + ph, DIVIDER);
 		drawSidebar(g, px, sy, sideW, py + ph - sy, mouseX, mouseY);
 
@@ -177,8 +177,8 @@ public final class ModMenuScreen extends Screen {
 		int by = y + h - 26;
 		int bw = w - 12;
 		boolean hover = inside(mouseX, mouseY, bx, by, bw, 18);
-		g.fill(bx, by, bx + bw, by + 18, hover ? lighten(cfg.accentColor) : darken(cfg.accentColor));
-		g.outline(bx, by, bw, 18, cfg.accentColor);
+		roundFill(g, bx, by, bw, 18, R_MED, hover ? lighten(cfg.accentColor) : darken(cfg.accentColor));
+		roundOutline(g, bx, by, bw, 18, R_MED, cfg.accentColor);
 		spacedCentered(g, "EDIT HUD LAYOUT", bx + bw / 2, by + 5, 0xFFFFFFFF, 1);
 		hits.add(new Hit(bx, by, bw, 18, () -> this.minecraft.setScreen(new HudEditorScreen(this))));
 	}
@@ -187,11 +187,11 @@ public final class ModMenuScreen extends Screen {
 			int mouseX, int mouseY, Runnable action) {
 		boolean hover = inside(mouseX, mouseY, x + 4, y, w - 8, 16);
 		if (hover) {
-			g.fill(x + 4, y, x + w - 4, y + 16, 0x20FFFFFF);
+			roundFill(g, x + 4, y, w - 8, 16, R_MED, 0x20FFFFFF);
 		}
 		g.text(this.font, label, x + 8, y + 4, TEXT, false);
 		int dot = value ? ON : OFF;
-		g.fill(x + w - 14, y + 5, x + w - 8, y + 11, dot);
+		roundFill(g, x + w - 15, y + 5, 7, 7, R_MED, dot);
 		hits.add(new Hit(x + 4, y, w - 8, 16, () -> {
 			action.run();
 			GargConfig.get().save();
@@ -208,8 +208,8 @@ public final class ModMenuScreen extends Screen {
 			int color = CATEGORY_COLORS[i];
 			boolean active = i == category;
 			boolean hover = inside(mouseX, mouseY, cx, y, cw, 14);
-			g.fill(cx, y, cx + cw, y + 14, active ? color : withAlpha(color, hover ? 0x60 : 0x35));
-			g.outline(cx, y, cw, 14, active ? lighten(color) : withAlpha(color, 0xC0));
+			roundFill(g, cx, y, cw, 14, R_MED, active ? color : withAlpha(color, hover ? 0x60 : 0x35));
+			roundOutline(g, cx, y, cw, 14, R_MED, active ? lighten(color) : withAlpha(color, 0xC0));
 			spaced(g, label, cx + 6, y + 3, active ? 0xFFFFFFFF : lighten(color), 1);
 			int chosen = i;
 			hits.add(new Hit(cx, y, cw, 14, () -> {
@@ -223,8 +223,8 @@ public final class ModMenuScreen extends Screen {
 		int sx = cx + 4;
 		int sw = x + w - sx;
 		if (sw >= 50) {
-			g.fill(sx, y, sx + sw, y + 14, searchFocused ? 0x60000000 : 0x40000000);
-			g.outline(sx, y, sw, 14, searchFocused ? GargConfig.get().accentColor : LINE);
+			roundFill(g, sx, y, sw, 14, R_MED, searchFocused ? 0x60000000 : 0x40000000);
+			roundOutline(g, sx, y, sw, 14, R_MED, searchFocused ? GargConfig.get().accentColor : LINE);
 			boolean caret = searchFocused && (System.currentTimeMillis() / 500) % 2 == 0;
 			String shown = search.isEmpty() && !searchFocused ? "search..." : search + (caret ? "_" : "");
 			g.text(this.font, this.font.plainSubstrByWidth(shown, sw - 8), sx + 4, y + 3,
@@ -277,12 +277,12 @@ public final class ModMenuScreen extends Screen {
 			boolean hoverTile = mouseInGrid && inside(mouseX, mouseY, tx, ty, tileW - 20, tileH);
 			boolean hoverGear = mouseInGrid && inside(mouseX, mouseY, gearX, ty, 20, tileH);
 
-			g.fill(tx, ty, tx + tileW, ty + tileH, hoverTile || hoverGear ? TILE_HOVER : TILE);
+			roundFill(g, tx, ty, tileW, tileH, R_BIG, hoverTile || hoverGear ? TILE_HOVER : TILE);
 			int border = m.state.enabled ? ON : OFF;
-			g.outline(tx, ty, tileW, tileH, hoverTile ? lighten(border) : border);
+			roundOutline(g, tx, ty, tileW, tileH, R_BIG, hoverTile ? lighten(border) : border);
 
 			g.item(icon(m), tx + 5, ty + 5);
-			String name = this.font.plainSubstrByWidth(m.name, tileW - 52);
+			String name = fit(m.name, tileW - 25 - 24);
 			g.text(this.font, name, tx + 25, ty + 9, m.state.enabled ? TEXT : MUTED, false);
 
 			// Gear, separated by a thin line
@@ -306,7 +306,7 @@ public final class ModMenuScreen extends Screen {
 			int thumbH = Math.max(14, gridH * gridH / contentH);
 			int thumbY = gridY + (int) ((gridH - thumbH) * (scroll / maxScroll));
 			g.fill(trackX, gridY, trackX + 2, gridY + gridH, DIVIDER);
-			g.fill(trackX, thumbY, trackX + 2, thumbY + thumbH, LINE);
+			roundFill(g, trackX - 1, thumbY, 4, thumbH, R_SMALL, LINE);
 		}
 	}
 
@@ -320,13 +320,13 @@ public final class ModMenuScreen extends Screen {
 		// Clicking outside closes it (added first, so the box's own hits win).
 		hits.add(new Hit(0, 0, this.width, this.height, () -> options = null));
 		g.fill(0, 0, this.width, this.height, 0x50000000);
-		g.fill(x, y, x + w, y + h, 0xF0121418);
-		g.outline(x, y, w, h, m.state.enabled ? ON : OFF);
+		roundFill(g, x, y, w, h, R_BIG, 0xF0121418);
+		roundOutline(g, x, y, w, h, R_BIG, m.state.enabled ? ON : OFF);
 		hits.add(new Hit(x, y, w, h, () -> { }));
 
 		g.item(icon(m), x + 8, y + 7);
 		g.text(this.font, m.name, x + 28, y + 7, TEXT, false);
-		g.text(this.font, this.font.plainSubstrByWidth(m.description(), w - 36), x + 28, y + 17, MUTED, false);
+		g.text(this.font, fit(m.description(), w - 36), x + 28, y + 17, MUTED, false);
 
 		int by = y + 34;
 		optionButton(g, x + 8, by, w - 16, m.state.enabled ? "Turn off" : "Turn on", mouseX, mouseY, () -> {
@@ -347,8 +347,8 @@ public final class ModMenuScreen extends Screen {
 
 	private void optionButton(GuiGraphicsExtractor g, int x, int y, int w, String label, int mouseX, int mouseY, Runnable action) {
 		boolean hover = inside(mouseX, mouseY, x, y, w, 15);
-		g.fill(x, y, x + w, y + 15, hover ? 0x50FFFFFF : 0x25FFFFFF);
-		g.outline(x, y, w, 15, hover ? 0xA0FFFFFF : LINE);
+		roundFill(g, x, y, w, 15, R_MED, hover ? 0x50FFFFFF : 0x25FFFFFF);
+		roundOutline(g, x, y, w, 15, R_MED, hover ? 0xA0FFFFFF : LINE);
 		g.centeredText(this.font, label, x + w / 2, y + 4, TEXT);
 		hits.add(new Hit(x, y, w, 15, action));
 	}
@@ -404,11 +404,11 @@ public final class ModMenuScreen extends Screen {
 	private int switchRow(GuiGraphicsExtractor g, int x, int y, int w, String label, String hint, boolean value,
 			int mouseX, int mouseY, Runnable action) {
 		boolean hover = inside(mouseX, mouseY, x, y, w, 20);
-		g.fill(x, y, x + w, y + 20, hover ? TILE_HOVER : TILE);
-		g.outline(x, y, w, 20, value ? ON : OFF);
+		roundFill(g, x, y, w, 20, R_BIG, hover ? TILE_HOVER : TILE);
+		roundOutline(g, x, y, w, 20, R_BIG, value ? ON : OFF);
 		g.text(this.font, label, x + 6, y + 6, TEXT, false);
 		int hx = x + 12 + this.font.width(label);
-		g.text(this.font, this.font.plainSubstrByWidth(hint, Math.max(0, x + w - 34 - hx)), hx, y + 6, MUTED, false);
+		g.text(this.font, fit(hint, Math.max(0, x + w - 34 - hx)), hx, y + 6, MUTED, false);
 		String state = value ? "ON" : "OFF";
 		g.text(this.font, state, x + w - 6 - this.font.width(state), y + 6, value ? ON : OFF, false);
 		hits.add(new Hit(x, y, w, 20, () -> {
@@ -420,8 +420,8 @@ public final class ModMenuScreen extends Screen {
 
 	private int cycleRow(GuiGraphicsExtractor g, int x, int y, int w, String label, String value,
 			int mouseX, int mouseY, Runnable prev, Runnable next) {
-		g.fill(x, y, x + w, y + 20, TILE);
-		g.outline(x, y, w, 20, LINE);
+		roundFill(g, x, y, w, 20, R_BIG, TILE);
+		roundOutline(g, x, y, w, 20, R_BIG, LINE);
 		g.text(this.font, label, x + 6, y + 6, TEXT, false);
 		int boxW = 96;
 		int bx = x + w - boxW - 4;
@@ -433,7 +433,7 @@ public final class ModMenuScreen extends Screen {
 
 	private void arrow(GuiGraphicsExtractor g, int x, int y, String label, int mouseX, int mouseY, Runnable action) {
 		boolean hover = inside(mouseX, mouseY, x, y, 14, 14);
-		g.fill(x, y, x + 14, y + 14, hover ? 0x50FFFFFF : 0x25FFFFFF);
+		roundFill(g, x, y, 14, 14, R_MED, hover ? 0x50FFFFFF : 0x25FFFFFF);
 		g.centeredText(this.font, label, x + 7, y + 3, TEXT);
 		hits.add(new Hit(x, y, 14, 14, () -> {
 			action.run();
@@ -444,8 +444,8 @@ public final class ModMenuScreen extends Screen {
 	private int tabButton(GuiGraphicsExtractor g, int x, int y, String label, boolean active, int mouseX, int mouseY, Runnable action) {
 		int w = spacedWidth(label, 2) + 18;
 		boolean hover = inside(mouseX, mouseY, x, y, w, 16);
-		g.fill(x, y, x + w, y + 16, active ? 0x40FFFFFF : hover ? 0x25FFFFFF : 0x12FFFFFF);
-		g.outline(x, y, w, 16, active ? 0xB0FFFFFF : LINE);
+		roundFill(g, x, y, w, 16, R_MED, active ? 0x40FFFFFF : hover ? 0x25FFFFFF : 0x12FFFFFF);
+		roundOutline(g, x, y, w, 16, R_MED, active ? 0xB0FFFFFF : LINE);
 		spaced(g, label, x + 9, y + 4, active ? 0xFFFFFFFF : MUTED, 2);
 		hits.add(new Hit(x, y, w, 16, action));
 		return x + w;
@@ -463,6 +463,61 @@ public final class ModMenuScreen extends Screen {
 		g.fill(cx + 2, cy - 4, cx + 4, cy - 2, color);
 		g.fill(cx - 4, cy + 2, cx - 2, cy + 4, color);
 		g.fill(cx + 2, cy + 2, cx + 4, cy + 4, color);
+	}
+
+	// ---- rounded shapes (the game only draws square rectangles, so corners are stepped pixel by pixel) ----
+
+	private static final int[] R_SMALL = {1};
+	private static final int[] R_MED = {2, 1};
+	private static final int[] R_BIG = {4, 2, 1, 1};
+
+	private static final int TL = 1;
+	private static final int TR = 2;
+	private static final int BL = 4;
+	private static final int BR = 8;
+	private static final int ALL = TL | TR | BL | BR;
+
+	/** Filled rectangle with rounded corners. {@code r[i]} is how far row i of a corner is pulled in. */
+	private static void roundFill(GuiGraphicsExtractor g, int x, int y, int w, int h, int[] r, int corners, int color) {
+		int k = Math.min(r.length, h / 2);
+		for (int i = 0; i < k; i++) {
+			int lt = (corners & TL) != 0 ? r[i] : 0;
+			int rt = (corners & TR) != 0 ? r[i] : 0;
+			int lb = (corners & BL) != 0 ? r[i] : 0;
+			int rb = (corners & BR) != 0 ? r[i] : 0;
+			g.fill(x + lt, y + i, x + w - rt, y + i + 1, color);
+			g.fill(x + lb, y + h - 1 - i, x + w - rb, y + h - i, color);
+		}
+		g.fill(x, y + k, x + w, y + h - k, color);
+	}
+
+	private static void roundFill(GuiGraphicsExtractor g, int x, int y, int w, int h, int[] r, int color) {
+		roundFill(g, x, y, w, h, r, ALL, color);
+	}
+
+	/** One-pixel outline that follows the same rounded corners as {@link #roundFill}. */
+	private static void roundOutline(GuiGraphicsExtractor g, int x, int y, int w, int h, int[] r, int color) {
+		int k = Math.min(r.length, h / 2);
+		g.fill(x + r[0], y, x + w - r[0], y + 1, color);
+		g.fill(x + r[0], y + h - 1, x + w - r[0], y + h, color);
+		for (int i = 1; i <= k; i++) {
+			int in = i < k ? r[i] : 0;
+			int end = Math.max(r[i - 1], in + 1);
+			g.fill(x + in, y + i, x + end, y + i + 1, color);
+			g.fill(x + w - end, y + i, x + w - in, y + i + 1, color);
+			g.fill(x + in, y + h - 1 - i, x + end, y + h - i, color);
+			g.fill(x + w - end, y + h - 1 - i, x + w - in, y + h - i, color);
+		}
+		g.fill(x, y + k + 1, x + 1, y + h - k - 1, color);
+		g.fill(x + w - 1, y + k + 1, x + w, y + h - k - 1, color);
+	}
+
+	/** Shortens text to fit, ending with "...". */
+	private String fit(String s, int maxW) {
+		if (this.font.width(s) <= maxW) {
+			return s;
+		}
+		return this.font.plainSubstrByWidth(s, Math.max(0, maxW - this.font.width("..."))).trim() + "...";
 	}
 
 	// ---- letter-spaced capitals for headings, tabs and chips ----
