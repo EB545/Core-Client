@@ -1,6 +1,6 @@
 {
   "providers": [
-    {"type": "ttf", "file": "coreclient:poppins-medium.ttf", "size": 7.0, "oversample": 5.0, "shift": [0.0, -1.2]},
+    {"type": "ttf", "file": "coreclient:inter-semibold.ttf", "size": 7.0, "oversample": 5.0, "shift": [0.0, -1.0]},
     {"type": "reference", "id": "minecraft:default"}
   ]
 }
