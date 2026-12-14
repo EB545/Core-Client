@@ -21,10 +21,10 @@ import dev.gargclient.module.Modules;
 
 /** The Right Shift menu. The layout and drawing live in {@link MenuView}; this hooks it up to the game. */
 public final class ModMenuScreen extends Screen {
-	// Inter, bundled in assets/coreclient/font. Characters Inter lacks fall back to the game's own font.
-	private static final Style REGULAR = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "inter")));
-	private static final Style BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "inter_bold")));
-	private static final Style SMALL = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "inter_small")));
+	// Poppins, bundled in assets/coreclient/font. Characters Inter lacks fall back to the game's own font.
+	private static final Style REGULAR = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "ui")));
+	private static final Style BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "ui_bold")));
+	private static final Style SMALL = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "ui_small")));
 	// Lucide line icons (ISC licence), bundled in assets/coreclient/font/icons.ttf.
 	private static final Style ICON = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "icons")));
 

@@ -137,7 +137,7 @@ public final class MenuView {
 	private static final int NEW_CHIP = 1;
 
 	private static final int HEADER_H = 30;
-	private static final int LEFT_W = 118;
+	private static final int LEFT_W = 112;
 	private static final int TILE_H = 24;
 
 	private enum Tab { MODS, SETTINGS, CROSSHAIR }
@@ -186,8 +186,8 @@ public final class MenuView {
 		hits.clear();
 		c.fill(0, 0, width, height, DIM);
 
-		int pw = Math.min(500, width - 20);
-		int ph = Math.min(306, height - 20);
+		int pw = Math.min(560, width - 20);
+		int ph = Math.min(318, height - 20);
 		int px = (width - pw) / 2;
 		int py = (height - ph) / 2;
 		hits.add(new Hit(0, 0, width, height, this::blur));
@@ -327,7 +327,7 @@ public final class MenuView {
 			});
 		}
 		b -= 15;
-		smallButton(c, x + 3, b, w - 6, 13, "SAVE AS NEW PROFILE", false, mx, my, () -> {
+		smallButton(c, x + 3, b, w - 6, 13, "NEW PROFILE", false, mx, my, () -> {
 			model.newProfile();
 			renaming = model.activeProfile();
 			renameText = renaming;
@@ -355,7 +355,7 @@ public final class MenuView {
 			hits.add(new Hit(x + w - 16, y, 16, h, this::commitRename));
 			return;
 		}
-		spacedLower(c, fit(c, name, w - 30), x + 7, y + 4, active ? TEXT : MUTED);
+		c.text(fit(c, name, w - 30), x + 8, y + 4, active ? TEXT : MUTED, Style.REGULAR);
 		boolean penHover = inside(mx, my, x + w - 16, y, 16, h);
 		glyph(c, I_PENCIL, x + w - 14, y + 3, penHover ? TEXT : hover || active ? MUTED : FAINT);
 		hits.add(new Hit(x, y, w - 16, h, () -> {
@@ -393,7 +393,7 @@ public final class MenuView {
 			round(c, x, y, w, h, R_SMALL, ALL, hover ? 0x34FFFFFF : 0x12FFFFFF);
 			outline(c, x, y, w, h, R_SMALL, hover ? 0xA0FFFFFF : OUTLINE);
 		}
-		spaced(c, label, x + (w - spacedWidth(c, label, 1)) / 2, y + (h - 6) / 2, primary || hover ? TEXT : 0xFFB9C0CB, 1);
+		spaced(c, label, x + (w - spacedWidth(c, label, 1)) / 2, y + (h - 6) / 2, primary ? textOn(hover ? lighten(acc, 22) : acc) : hover ? TEXT : 0xFFB9C0CB, 1);
 		addHit(x, y, w, h, action);
 	}
 
@@ -417,7 +417,7 @@ public final class MenuView {
 			if (active) {
 				outline(c, cx, y, cw, 16, R_SMALL, lighten(fill, 60));
 			}
-			int textColor = i == NEW_CHIP && !active ? 0xFF8FE3AE : active ? 0xFFFFFFFF : 0xFFC7D3EA;
+			int textColor = i == NEW_CHIP && !active ? 0xFF8FE3AE : active ? textOn(fill) : 0xFFC7D3EA;
 			spaced(c, label, cx + 7, y + 5, textColor, 2);
 			int chosen = i;
 			hits.add(new Hit(cx, y, cw, 16, () -> {
@@ -559,7 +559,7 @@ public final class MenuView {
 	private void settings(Canvas c, int mx, int my) {
 		int x = contentX;
 		int w = contentW - 7;
-		int rowH = 26;
+		int rowH = 30;
 		clampScroll(settingsHeight);
 
 		c.scissor(contentX, contentY, contentX + contentW, contentY + contentH);
@@ -574,7 +574,7 @@ public final class MenuView {
 		y = switchRow(c, x, y, w, "Smooth zoom", "Cinematic camera while zooming", "smoothZoom");
 		settingRow(c, x, y, w, "Zoom FOV", "How far zoom goes in (C)", OUTLINE);
 		int fov = model.value("zoomFov");
-		stepper(c, x + w - 9 - 70, y + 6, 70, fov + "\u00B0", mx, my,
+		stepper(c, x + w - 9 - 70, y + 8, 70, fov + "\u00B0", mx, my,
 				() -> model.set("zoomFov", Math.max(30, fov - 5)),
 				() -> model.set("zoomFov", Math.min(70, fov + 5)));
 		y += rowH + 8;
@@ -586,11 +586,11 @@ public final class MenuView {
 		y = switchRow(c, x, y, w, "Custom block outline", "Color and thickness of the box around blocks", "customOutline");
 		if (model.flag("customOutline")) {
 			settingRow(c, x, y, w, "Outline color", "", OUTLINE);
-			swatches(c, x + w - 9, y + 7, OUTLINE_COLORS, "outlineColor", mx, my);
+			swatches(c, x + w - 9, y + 9, OUTLINE_COLORS, "outlineColor", mx, my);
 			y += rowH;
 			settingRow(c, x, y, w, "Outline thickness", "", OUTLINE);
 			int ow = model.value("outlineWidth");
-			stepper(c, x + w - 9 - 70, y + 6, 70, String.valueOf(ow), mx, my,
+			stepper(c, x + w - 9 - 70, y + 8, 70, String.valueOf(ow), mx, my,
 					() -> model.set("outlineWidth", Math.max(1, ow - 1)),
 					() -> model.set("outlineWidth", Math.min(6, ow + 1)));
 			y += rowH;
@@ -598,7 +598,7 @@ public final class MenuView {
 		y = switchRow(c, x, y, w, "Custom hit color", "Tint mobs and players this color when hit", "customHitColor");
 		if (model.flag("customHitColor")) {
 			settingRow(c, x, y, w, "Hit color", "", OUTLINE);
-			swatches(c, x + w - 9, y + 7, HIT_COLORS, "hitColor", mx, my);
+			swatches(c, x + w - 9, y + 9, HIT_COLORS, "hitColor", mx, my);
 			y += rowH;
 		}
 		y += 8;
@@ -609,7 +609,7 @@ public final class MenuView {
 		y = switchRow(c, x, y, w, "Fly", sp ? "Fly in your own worlds, no fall damage" : "Turns on when you play singleplayer", "fly");
 		settingRow(c, x, y, w, "Fly speed", "How fast you fly", OUTLINE);
 		int fs = model.value("flySpeed");
-		stepper(c, x + w - 9 - 70, y + 6, 70, fs + "x", mx, my,
+		stepper(c, x + w - 9 - 70, y + 8, 70, fs + "x", mx, my,
 				() -> model.set("flySpeed", Math.max(1, fs - 1)),
 				() -> model.set("flySpeed", Math.min(5, fs + 1)));
 		y += rowH;
@@ -619,14 +619,14 @@ public final class MenuView {
 		spaced(c, "LOOK", x + 2, y + 2, FAINT, 2);
 		y += 12;
 		settingRow(c, x, y, w, "Accent color", "Menu highlights", OUTLINE);
-		swatches(c, x + w - 9, y + 7, ACCENTS, "accentColor", mx, my);
+		swatches(c, x + w - 9, y + 9, ACCENTS, "accentColor", mx, my);
 		y += rowH;
 		settingRow(c, x, y, w, "HUD text color", "", OUTLINE);
-		swatches(c, x + w - 9, y + 7, TEXT_COLORS, "textColor", mx, my);
+		swatches(c, x + w - 9, y + 9, TEXT_COLORS, "textColor", mx, my);
 		y += rowH;
 		settingRow(c, x, y, w, "HUD background", "", OUTLINE);
 		int bg = indexOf(BG_ALPHAS, nearest(BG_ALPHAS, model.value("bgAlpha")));
-		segmented(c, x + w - 9, y + 5, BG_NAMES, bg, mx, my, i -> model.set("bgAlpha", BG_ALPHAS[i]));
+		segmented(c, x + w - 9, y + 7, BG_NAMES, bg, mx, my, i -> model.set("bgAlpha", BG_ALPHAS[i]));
 		y += rowH;
 		y = switchRow(c, x, y, w, "Text shadow", "Shadow under HUD text", "textShadow");
 
@@ -673,18 +673,18 @@ public final class MenuView {
 
 		int rx = x + previewW + 8;
 		int w = contentX + contentW - rx;
-		int rowH = 26;
+		int rowH = 30;
 		int ry = y;
 		ry = switchRow(c, rx, ry, w, "Custom crosshair", "Off uses Minecraft's own", "customCrosshair");
 		settingRow(c, rx, ry, w, "Style", "", OUTLINE);
-		segmented(c, rx + w - 9, ry + 5, CrosshairShape.STYLES, model.value("crosshairStyle"), mx, my,
+		segmented(c, rx + w - 9, ry + 7, CrosshairShape.STYLES, model.value("crosshairStyle"), mx, my,
 				i -> model.set("crosshairStyle", i));
 		ry += rowH;
 		ry = stepperRow(c, rx, ry, w, "Size", "crosshairSize", 1, 12, mx, my);
 		ry = stepperRow(c, rx, ry, w, "Gap", "crosshairGap", 0, 8, mx, my);
 		ry = stepperRow(c, rx, ry, w, "Thickness", "crosshairThickness", 1, 4, mx, my);
 		settingRow(c, rx, ry, w, "Color", "", OUTLINE);
-		swatches(c, rx + w - 9, ry + 7, CROSSHAIR_COLORS, "crosshairColor", mx, my);
+		swatches(c, rx + w - 9, ry + 9, CROSSHAIR_COLORS, "crosshairColor", mx, my);
 		ry += rowH;
 		ry = switchRow(c, rx, ry, w, "Outline", "Thin dark edge so it shows on bright blocks", "crosshairOutline");
 		switchRow(c, rx, ry, w, "Center dot", "", "crosshairDot");
@@ -694,10 +694,10 @@ public final class MenuView {
 	private int stepperRow(Canvas c, int x, int y, int w, String label, String key, int min, int max, int mx, int my) {
 		settingRow(c, x, y, w, label, "", OUTLINE);
 		int v = model.value(key);
-		stepper(c, x + w - 9 - 70, y + 6, 70, String.valueOf(v), mx, my,
+		stepper(c, x + w - 9 - 70, y + 8, 70, String.valueOf(v), mx, my,
 				() -> model.set(key, Math.max(min, v - 1)),
 				() -> model.set(key, Math.min(max, v + 1)));
-		return y + 26;
+		return y + 30;
 	}
 
 	private static int blend(int a, int b, float t) {
@@ -720,23 +720,24 @@ public final class MenuView {
 	// =====================================================================
 	// Widgets
 
+	/** A settings row: 28 tall inside a 30 step, a label and an optional grey hint under it. */
 	private void settingRow(Canvas c, int x, int y, int w, String label, String hint, int border) {
-		round(c, x, y + 1, w, 23, R_SMALL, ALL, TILE);
-		outline(c, x, y + 1, w, 23, R_SMALL, border);
+		round(c, x, y + 1, w, 27, R_SMALL, ALL, TILE);
+		outline(c, x, y + 1, w, 27, R_SMALL, border);
 		if (hint.isEmpty()) {
-			c.text(label, x + 9, y + 9, TEXT, Style.REGULAR);
+			c.text(label, x + 9, y + 10, TEXT, Style.REGULAR);
 		} else {
 			c.text(label, x + 9, y + 5, TEXT, Style.REGULAR);
-			c.text(hint, x + 9, y + 14, FAINT, Style.REGULAR);
+			c.text(hint, x + 9, y + 16, FAINT, Style.REGULAR);
 		}
 	}
 
 	private int switchRow(Canvas c, int x, int y, int w, String label, String hint, String key) {
 		boolean on = model.flag(key);
 		settingRow(c, x, y, w, label, hint, on ? ON : OFF);
-		toggle(c, x + w - 28, y + 8, on);
-		addHit(x, y + 1, w, 23, () -> model.flip(key));
-		return y + 26;
+		toggle(c, x + w - 28, y + 10, on);
+		addHit(x, y + 1, w, 27, () -> model.flip(key));
+		return y + 30;
 	}
 
 	private void toggle(Canvas c, int x, int y, boolean on) {
@@ -792,7 +793,7 @@ public final class MenuView {
 			} else if (hover) {
 				round(c, bx, y + 1, widths[i], 13, R_SMALL, ALL, 0x26FFFFFF);
 			}
-			c.text(names[i], bx + 5, y + 4, on ? 0xFFFFFFFF : MUTED, Style.REGULAR);
+			c.text(names[i], bx + 5, y + 3, on ? textOn(accent()) : MUTED, Style.REGULAR);
 			int chosen = i;
 			addHit(bx, y, widths[i], 15, () -> pick.accept(chosen));
 			bx += widths[i];
@@ -967,6 +968,15 @@ public final class MenuView {
 
 	private int accent() {
 		return model.value("accentColor") | 0xFF000000;
+	}
+
+	/** Text that stays readable on a filled color: dark on light colors (like cyan), white on dark ones. */
+	private static int textOn(int fill) {
+		int r = (fill >> 16) & 0xFF;
+		int g = (fill >> 8) & 0xFF;
+		int b = fill & 0xFF;
+		double luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+		return luminance > 0.62 ? 0xFF10141A : 0xFFFFFFFF;
 	}
 
 	private void clampScroll(int total) {
