@@ -50,6 +50,30 @@ public final class GargConfig {
 	public int zoomFov = 30;
 	public boolean smoothZoom = true;
 
+	// Visuals (work everywhere)
+	public boolean fullbright = false;
+	public boolean freelook = true;
+	public boolean customOutline = false;
+	public int outlineColor = 0xFF4C8BF5;
+	public int outlineWidth = 2;
+	public boolean customHitColor = false;
+	public int hitColor = 0xFF4C8BF5;
+
+	// Crosshair
+	public boolean customCrosshair = false;
+	public int crosshairStyle = 0;
+	public int crosshairSize = 4;
+	public int crosshairGap = 2;
+	public int crosshairThickness = 1;
+	public int crosshairColor = 0xFFFFFFFF;
+	public boolean crosshairOutline = true;
+	public boolean crosshairDot = false;
+
+	// Singleplayer only
+	public boolean fly = false;
+	/** Flying speed multiplier, 1 to 5. */
+	public int flySpeed = 2;
+
 	public Map<String, ModuleState> modules = new LinkedHashMap<>();
 
 	/** A saved HUD setup: which mods are on, where they sit, and the HUD style. */

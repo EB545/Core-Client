@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 
 import dev.gargclient.module.HudModule;
@@ -36,6 +37,10 @@ public final class GargClient implements ClientModInitializer {
 	private static KeyMapping zoomKey;
 	private static KeyMapping sprintKey;
 	private static KeyMapping sneakKey;
+	private static KeyMapping freelookKey;
+	private static KeyMapping freecamKey;
+	private static KeyMapping flyKey;
+	private static KeyMapping fullbrightKey;
 
 	// Zoom restores these when the key is released.
 	private static boolean zooming;
@@ -57,6 +62,18 @@ public final class GargClient implements ClientModInitializer {
 		// Unbound by default (-1): set a key for it in Controls.
 		sneakKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.coreclient.toggle_sneak", InputConstants.Type.KEYSYM, -1, CATEGORY));
+		freelookKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.coreclient.freelook", InputConstants.Type.KEYSYM, InputConstants.KEY_LALT, CATEGORY));
+		freecamKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.coreclient.freecam", InputConstants.Type.KEYSYM, InputConstants.KEY_F4, CATEGORY));
+		flyKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.coreclient.fly", InputConstants.Type.KEYSYM, -1, CATEGORY));
+		fullbrightKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.coreclient.fullbright", InputConstants.Type.KEYSYM, -1, CATEGORY));
+
+		// Custom crosshair (falls back to vanilla's when it's off) and block outline.
+		HudElementRegistry.replaceElement(VanillaHudElements.CROSSHAIR, Features::crosshairElement);
+		LevelRenderEvents.BEFORE_BLOCK_OUTLINE.register(Features::blockOutline);
 
 		HudElementRegistry.attachElementBefore(
 				VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "hud"), GargClient::extractHud);
@@ -80,6 +97,20 @@ public final class GargClient implements ClientModInitializer {
 	private static void tick(Minecraft mc) {
 		GargConfig cfg = GargConfig.get();
 		CombatTracker.tick(mc);
+
+		boolean freecamPressed = false;
+		while (freecamKey.consumeClick()) {
+			freecamPressed = !freecamPressed;
+		}
+		boolean flyPressed = false;
+		while (flyKey.consumeClick()) {
+			flyPressed = !flyPressed;
+		}
+		boolean fullbrightPressed = false;
+		while (fullbrightKey.consumeClick()) {
+			fullbrightPressed = !fullbrightPressed;
+		}
+		Features.tick(mc, freelookKey.isDown(), freecamPressed, flyPressed, fullbrightPressed);
 
 		while (editorKey.consumeClick()) {
 			if (mc.screen == null) {

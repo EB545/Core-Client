@@ -5,5 +5,9 @@
   "key.coreclient.toggle_sprint": "Toggle sprint",
   "key.coreclient.toggle_sneak": "Toggle sneak",
   "coreclient.editor.title": "CoreClient HUD editor",
-  "coreclient.menu.title": "CoreClient"
+  "coreclient.menu.title": "CoreClient",
+  "key.coreclient.freelook": "Freelook (hold)",
+  "key.coreclient.freecam": "Freecam (singleplayer)",
+  "key.coreclient.fly": "Toggle fly (singleplayer)",
+  "key.coreclient.fullbright": "Toggle fullbright"
 }

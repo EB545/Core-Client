@@ -140,7 +140,7 @@ public final class MenuView {
 	private static final int LEFT_W = 118;
 	private static final int TILE_H = 24;
 
-	private enum Tab { MODS, SETTINGS }
+	private enum Tab { MODS, SETTINGS, CROSSHAIR }
 
 	private record Hit(int x, int y, int w, int h, Runnable action) {
 		boolean contains(double mx, double my) {
@@ -211,6 +211,11 @@ public final class MenuView {
 			settings(c, mx, my);
 			return;
 		}
+		if (tab == Tab.CROSSHAIR) {
+			setContent(x, bodyY, w, bodyH);
+			crosshairPage(c, mx, my);
+			return;
+		}
 		Mod opened = open == null ? null : find(open);
 		if (opened != null) {
 			setContent(x, bodyY + 26, w, bodyH - 26);
@@ -245,13 +250,18 @@ public final class MenuView {
 		c.text("CORE", lx + 21, ly + 3, TEXT, Style.BOLD);
 		c.text("CLIENT", lx + 21 + c.width("CORE", Style.BOLD) + 3, ly + 3, 0xFFC7CDD6, Style.REGULAR);
 
-		int tx = px + 152;
+		int tx = px + 140;
 		tx = tabButton(c, tx, py + 7, "MODS", tab == Tab.MODS, mx, my, () -> {
 			tab = Tab.MODS;
 			scroll = 0;
 		}) + 6;
-		tabButton(c, tx, py + 7, "SETTINGS", tab == Tab.SETTINGS, mx, my, () -> {
+		tx = tabButton(c, tx, py + 7, "SETTINGS", tab == Tab.SETTINGS, mx, my, () -> {
 			tab = Tab.SETTINGS;
+			searchFocused = false;
+			scroll = 0;
+		}) + 6;
+		tabButton(c, tx, py + 7, "CROSSHAIR", tab == Tab.CROSSHAIR, mx, my, () -> {
+			tab = Tab.CROSSHAIR;
 			searchFocused = false;
 			scroll = 0;
 		});
@@ -544,16 +554,18 @@ public final class MenuView {
 
 	// ---- settings ----
 
+	private int settingsHeight = 400;
+
 	private void settings(Canvas c, int mx, int my) {
 		int x = contentX;
 		int w = contentW - 7;
 		int rowH = 26;
-		int total = 12 + rowH * 4 + 8 + 12 + rowH * 4 + 2;
-		clampScroll(total);
+		clampScroll(settingsHeight);
 
 		c.scissor(contentX, contentY, contentX + contentW, contentY + contentH);
 		clipHits = true;
-		int y = contentY - (int) scroll;
+		int top = contentY - (int) scroll;
+		int y = top;
 
 		spaced(c, "GAMEPLAY", x + 2, y + 2, FAINT, 2);
 		y += 12;
@@ -562,9 +574,46 @@ public final class MenuView {
 		y = switchRow(c, x, y, w, "Smooth zoom", "Cinematic camera while zooming", "smoothZoom");
 		settingRow(c, x, y, w, "Zoom FOV", "How far zoom goes in (C)", OUTLINE);
 		int fov = model.value("zoomFov");
-		stepper(c, x + w - 9 - 70, y + 6, 70, fov + "°", mx, my,
+		stepper(c, x + w - 9 - 70, y + 6, 70, fov + "\u00B0", mx, my,
 				() -> model.set("zoomFov", Math.max(30, fov - 5)),
 				() -> model.set("zoomFov", Math.min(70, fov + 5)));
+		y += rowH + 8;
+
+		spaced(c, "VISUALS", x + 2, y + 2, FAINT, 2);
+		y += 12;
+		y = switchRow(c, x, y, w, "Fullbright", "See in the dark. Bind a key for it in Controls", "fullbright");
+		y = switchRow(c, x, y, w, "Freelook", "Hold Left Alt to look around without turning", "freelook");
+		y = switchRow(c, x, y, w, "Custom block outline", "Color and thickness of the box around blocks", "customOutline");
+		if (model.flag("customOutline")) {
+			settingRow(c, x, y, w, "Outline color", "", OUTLINE);
+			swatches(c, x + w - 9, y + 7, OUTLINE_COLORS, "outlineColor", mx, my);
+			y += rowH;
+			settingRow(c, x, y, w, "Outline thickness", "", OUTLINE);
+			int ow = model.value("outlineWidth");
+			stepper(c, x + w - 9 - 70, y + 6, 70, String.valueOf(ow), mx, my,
+					() -> model.set("outlineWidth", Math.max(1, ow - 1)),
+					() -> model.set("outlineWidth", Math.min(6, ow + 1)));
+			y += rowH;
+		}
+		y = switchRow(c, x, y, w, "Custom hit color", "Tint mobs and players this color when hit", "customHitColor");
+		if (model.flag("customHitColor")) {
+			settingRow(c, x, y, w, "Hit color", "", OUTLINE);
+			swatches(c, x + w - 9, y + 7, HIT_COLORS, "hitColor", mx, my);
+			y += rowH;
+		}
+		y += 8;
+
+		spaced(c, "SINGLEPLAYER ONLY", x + 2, y + 2, FAINT, 2);
+		y += 12;
+		boolean sp = model.flag("inSingleplayer");
+		y = switchRow(c, x, y, w, "Fly", sp ? "Fly in your own worlds, no fall damage" : "Turns on when you play singleplayer", "fly");
+		settingRow(c, x, y, w, "Fly speed", "How fast you fly", OUTLINE);
+		int fs = model.value("flySpeed");
+		stepper(c, x + w - 9 - 70, y + 6, 70, fs + "x", mx, my,
+				() -> model.set("flySpeed", Math.max(1, fs - 1)),
+				() -> model.set("flySpeed", Math.min(5, fs + 1)));
+		y += rowH;
+		settingRow(c, x, y, w, "Freecam", "Press F4 to fly the camera away from your player", OUTLINE);
 		y += rowH + 8;
 
 		spaced(c, "LOOK", x + 2, y + 2, FAINT, 2);
@@ -576,13 +625,96 @@ public final class MenuView {
 		swatches(c, x + w - 9, y + 7, TEXT_COLORS, "textColor", mx, my);
 		y += rowH;
 		settingRow(c, x, y, w, "HUD background", "", OUTLINE);
-		segmented(c, x + w - 9, y + 5, mx, my);
+		int bg = indexOf(BG_ALPHAS, nearest(BG_ALPHAS, model.value("bgAlpha")));
+		segmented(c, x + w - 9, y + 5, BG_NAMES, bg, mx, my, i -> model.set("bgAlpha", BG_ALPHAS[i]));
 		y += rowH;
-		switchRow(c, x, y, w, "Text shadow", "Shadow under HUD text", "textShadow");
+		y = switchRow(c, x, y, w, "Text shadow", "Shadow under HUD text", "textShadow");
 
+		settingsHeight = y - top + 2;
 		clipHits = false;
 		c.noScissor();
-		scrollbar(c, total);
+		scrollbar(c, settingsHeight);
+	}
+
+	// ---- crosshair editor ----
+
+	private static final int[] CROSSHAIR_COLORS = {0xFFFFFFFF, 0xFF55FF55, 0xFF55FFFF, 0xFFFF5555, 0xFFFFFF55, 0xFFFF55FF, 0xFF4C8BF5};
+	private static final int[] OUTLINE_COLORS = {0xFF4C8BF5, 0xFFFFFFFF, 0xFF55FF55, 0xFF55FFFF, 0xFFFF5555, 0xFFFFFF55, 0xFFFF55FF};
+	private static final int[] HIT_COLORS = {0xFF4C8BF5, 0xFF55FF55, 0xFF55FFFF, 0xFFFF55FF, 0xFFFFFF55, 0xFFFFFFFF, 0xFFFF5555};
+
+	private void crosshairPage(Canvas c, int mx, int my) {
+		int x = contentX;
+		int y = contentY;
+		int previewW = 120;
+		int previewH = contentH;
+
+		// Preview: a sky-to-ground backdrop with the crosshair drawn three times bigger.
+		int half = previewH / 2;
+		for (int i = 0; i < previewH; i++) {
+			int col = i < half ? blend(0xFF6F98C9, 0xFFA9C4E4, i / (float) half) : blend(0xFF5D8A3C, 0xFF3F6129, (i - half) / (float) (previewH - half));
+			c.fill(x, y + i, x + previewW, y + i + 1, col);
+		}
+		outline(c, x, y, previewW, previewH, R_SMALL, OUTLINE);
+		spaced(c, "PREVIEW", x + 6, y + 5, 0xFF1F2733, 2);
+		int scale = 3;
+		int pcx = x + previewW / 2;
+		int pcy = y + previewH / 2;
+		CrosshairShape.Settings settings = new CrosshairShape.Settings(model.value("crosshairStyle"), model.value("crosshairSize"),
+				model.value("crosshairGap"), model.value("crosshairThickness"), model.value("crosshairColor") | 0xFF000000,
+				model.flag("crosshairOutline"), model.flag("crosshairDot"));
+		if (model.flag("customCrosshair")) {
+			CrosshairShape.draw((x1, y1, x2, y2, col) -> c.fill(pcx + x1 * scale, pcy + y1 * scale, pcx + x2 * scale, pcy + y2 * scale, col),
+					0, 0, settings);
+		} else {
+			// The default crosshair: a small plus.
+			c.fill(pcx - 4 * scale, pcy, pcx + 5 * scale, pcy + scale, 0xFFFFFFFF);
+			c.fill(pcx, pcy - 4 * scale, pcx + scale, pcy + 5 * scale, 0xFFFFFFFF);
+		}
+
+		int rx = x + previewW + 8;
+		int w = contentX + contentW - rx;
+		int rowH = 26;
+		int ry = y;
+		ry = switchRow(c, rx, ry, w, "Custom crosshair", "Off uses Minecraft's own", "customCrosshair");
+		settingRow(c, rx, ry, w, "Style", "", OUTLINE);
+		segmented(c, rx + w - 9, ry + 5, CrosshairShape.STYLES, model.value("crosshairStyle"), mx, my,
+				i -> model.set("crosshairStyle", i));
+		ry += rowH;
+		ry = stepperRow(c, rx, ry, w, "Size", "crosshairSize", 1, 12, mx, my);
+		ry = stepperRow(c, rx, ry, w, "Gap", "crosshairGap", 0, 8, mx, my);
+		ry = stepperRow(c, rx, ry, w, "Thickness", "crosshairThickness", 1, 4, mx, my);
+		settingRow(c, rx, ry, w, "Color", "", OUTLINE);
+		swatches(c, rx + w - 9, ry + 7, CROSSHAIR_COLORS, "crosshairColor", mx, my);
+		ry += rowH;
+		ry = switchRow(c, rx, ry, w, "Outline", "Thin dark edge so it shows on bright blocks", "crosshairOutline");
+		switchRow(c, rx, ry, w, "Center dot", "", "crosshairDot");
+		maxScroll = 0;
+	}
+
+	private int stepperRow(Canvas c, int x, int y, int w, String label, String key, int min, int max, int mx, int my) {
+		settingRow(c, x, y, w, label, "", OUTLINE);
+		int v = model.value(key);
+		stepper(c, x + w - 9 - 70, y + 6, 70, String.valueOf(v), mx, my,
+				() -> model.set(key, Math.max(min, v - 1)),
+				() -> model.set(key, Math.min(max, v + 1)));
+		return y + 26;
+	}
+
+	private static int blend(int a, int b, float t) {
+		t = Math.max(0f, Math.min(1f, t));
+		int r = (int) (((a >> 16) & 0xFF) + (((b >> 16) & 0xFF) - ((a >> 16) & 0xFF)) * t);
+		int g = (int) (((a >> 8) & 0xFF) + (((b >> 8) & 0xFF) - ((a >> 8) & 0xFF)) * t);
+		int bl = (int) ((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * t);
+		return 0xFF000000 | (r << 16) | (g << 8) | bl;
+	}
+
+	private static int indexOf(int[] values, int v) {
+		for (int i = 0; i < values.length; i++) {
+			if (values[i] == v) {
+				return i;
+			}
+		}
+		return 0;
 	}
 
 	// =====================================================================
@@ -639,29 +771,30 @@ public final class MenuView {
 		}
 	}
 
-	private void segmented(Canvas c, int right, int y, int mx, int my) {
-		int current = nearest(BG_ALPHAS, model.value("bgAlpha"));
-		int[] widths = new int[BG_NAMES.length];
+	/** A row of options drawn leftwards from {@code right}; {@code pick} gets the chosen index. */
+	private void segmented(Canvas c, int right, int y, String[] names, int current, int mx, int my,
+			java.util.function.IntConsumer pick) {
+		int[] widths = new int[names.length];
 		int total = 2;
-		for (int i = 0; i < BG_NAMES.length; i++) {
-			widths[i] = c.width(BG_NAMES[i], Style.REGULAR) + 10;
+		for (int i = 0; i < names.length; i++) {
+			widths[i] = c.width(names[i], Style.REGULAR) + 10;
 			total += widths[i];
 		}
 		int x = right - total;
 		round(c, x, y, total, 15, R_SMALL, ALL, FIELD);
 		outline(c, x, y, total, 15, R_SMALL, OUTLINE);
 		int bx = x + 1;
-		for (int i = 0; i < BG_NAMES.length; i++) {
-			boolean on = BG_ALPHAS[i] == current;
+		for (int i = 0; i < names.length; i++) {
+			boolean on = i == current;
 			boolean hover = inside(mx, my, bx, y, widths[i], 15);
 			if (on) {
 				round(c, bx, y + 1, widths[i], 13, R_SMALL, ALL, accent());
 			} else if (hover) {
 				round(c, bx, y + 1, widths[i], 13, R_SMALL, ALL, 0x26FFFFFF);
 			}
-			c.text(BG_NAMES[i], bx + 5, y + 4, on ? 0xFFFFFFFF : MUTED, Style.REGULAR);
-			int alpha = BG_ALPHAS[i];
-			addHit(bx, y, widths[i], 15, () -> model.set("bgAlpha", alpha));
+			c.text(names[i], bx + 5, y + 4, on ? 0xFFFFFFFF : MUTED, Style.REGULAR);
+			int chosen = i;
+			addHit(bx, y, widths[i], 15, () -> pick.accept(chosen));
 			bx += widths[i];
 		}
 	}

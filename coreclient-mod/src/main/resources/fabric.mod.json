@@ -7,6 +7,7 @@
   "authors": ["you"],
   "license": "MIT",
   "environment": "client",
+  "mixins": ["coreclient.mixins.json"],
   "entrypoints": {
     "client": ["dev.gargclient.GargClient"]
   },

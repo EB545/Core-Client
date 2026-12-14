@@ -14,6 +14,7 @@ import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 
+import dev.gargclient.Features;
 import dev.gargclient.GargConfig;
 import dev.gargclient.module.HudModule;
 import dev.gargclient.module.Modules;
@@ -246,6 +247,15 @@ public final class ModMenuScreen extends Screen {
 				case "toggleSneak" -> cfg.toggleSneak;
 				case "smoothZoom" -> cfg.smoothZoom;
 				case "textShadow" -> cfg.textShadow;
+				case "fullbright" -> cfg.fullbright;
+				case "freelook" -> cfg.freelook;
+				case "customOutline" -> cfg.customOutline;
+				case "customHitColor" -> cfg.customHitColor;
+				case "customCrosshair" -> cfg.customCrosshair;
+				case "crosshairOutline" -> cfg.crosshairOutline;
+				case "crosshairDot" -> cfg.crosshairDot;
+				case "fly" -> cfg.fly;
+				case "inSingleplayer" -> Minecraft.getInstance().hasSingleplayerServer();
 				default -> false;
 			};
 		}
@@ -268,6 +278,17 @@ public final class ModMenuScreen extends Screen {
 				}
 				case "smoothZoom" -> cfg.smoothZoom = !cfg.smoothZoom;
 				case "textShadow" -> cfg.textShadow = !cfg.textShadow;
+				case "fullbright" -> cfg.fullbright = !cfg.fullbright;
+				case "freelook" -> cfg.freelook = !cfg.freelook;
+				case "customOutline" -> cfg.customOutline = !cfg.customOutline;
+				case "customHitColor" -> {
+					cfg.customHitColor = !cfg.customHitColor;
+					Features.applyHitColor();
+				}
+				case "customCrosshair" -> cfg.customCrosshair = !cfg.customCrosshair;
+				case "crosshairOutline" -> cfg.crosshairOutline = !cfg.crosshairOutline;
+				case "crosshairDot" -> cfg.crosshairDot = !cfg.crosshairDot;
+				case "fly" -> cfg.fly = !cfg.fly;
 				default -> {
 				}
 			}
@@ -282,6 +303,15 @@ public final class ModMenuScreen extends Screen {
 				case "accentColor" -> cfg.accentColor;
 				case "textColor" -> cfg.textColor;
 				case "bgAlpha" -> cfg.background ? cfg.backgroundColor >>> 24 : 0;
+				case "outlineColor" -> cfg.outlineColor;
+				case "outlineWidth" -> cfg.outlineWidth;
+				case "hitColor" -> cfg.hitColor;
+				case "crosshairStyle" -> cfg.crosshairStyle;
+				case "crosshairSize" -> cfg.crosshairSize;
+				case "crosshairGap" -> cfg.crosshairGap;
+				case "crosshairThickness" -> cfg.crosshairThickness;
+				case "crosshairColor" -> cfg.crosshairColor;
+				case "flySpeed" -> cfg.flySpeed;
 				default -> 0;
 			};
 		}
@@ -299,6 +329,18 @@ public final class ModMenuScreen extends Screen {
 						cfg.backgroundColor = (value << 24) | (cfg.backgroundColor & 0x00FFFFFF);
 					}
 				}
+				case "outlineColor" -> cfg.outlineColor = value;
+				case "outlineWidth" -> cfg.outlineWidth = value;
+				case "hitColor" -> {
+					cfg.hitColor = value;
+					Features.applyHitColor();
+				}
+				case "crosshairStyle" -> cfg.crosshairStyle = value;
+				case "crosshairSize" -> cfg.crosshairSize = value;
+				case "crosshairGap" -> cfg.crosshairGap = value;
+				case "crosshairThickness" -> cfg.crosshairThickness = value;
+				case "crosshairColor" -> cfg.crosshairColor = value;
+				case "flySpeed" -> cfg.flySpeed = value;
 				default -> {
 				}
 			}
