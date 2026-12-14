@@ -36,7 +36,7 @@ public final class GargConfig {
 	public boolean background = true;
 	public int backgroundColor = 0x6F000000;
 	public int textColor = 0xFFFFFFFF;
-	public int accentColor = 0xFF55FFFF;
+	public int accentColor = 0xFF4C8BF5;
 	public boolean textShadow = true;
 
 	// Features

@@ -1,0 +1,6 @@
+{
+  "providers": [
+    {"type": "ttf", "file": "coreclient:inter-semibold.otf", "size": 8.0, "oversample": 4.0, "shift": [0.0, 0.5]},
+    {"type": "reference", "id": "minecraft:default"}
+  ]
+}
