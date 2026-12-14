@@ -5,6 +5,10 @@
 //! - `coreclient-X.Y.Z.jar` + `coreclient-X.Y.Z.jar.sha256` (the HUD mod)
 //!
 //! The GitHub Actions workflow in `.github/workflows/release.yml` produces exactly these.
+//!
+//! Private repos: put a read-only GitHub token in `github-token.txt` in the launcher's data folder
+//! (`%APPDATA%\coreclient\CoreClient\data` on Windows). The token is only ever sent to api.github.com,
+//! never stored in the exe, and without the file everything works anonymously as before.
 
 use std::path::{Path, PathBuf};
 
@@ -34,6 +38,32 @@ struct GhRelease {
 struct GhAsset {
     name: String,
     browser_download_url: String,
+    /// API address of the file. Private repos only serve files through this, with a token.
+    #[serde(default)]
+    url: String,
+}
+
+const TOKEN_FILE: &str = "github-token.txt";
+
+/// Where the token file goes.
+pub fn token_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("dev", "coreclient", "CoreClient").map(|d| d.data_dir().join(TOKEN_FILE))
+}
+
+/// The token from `github-token.txt`, if there is one.
+fn github_token() -> Option<String> {
+    let text = std::fs::read_to_string(token_path()?).ok()?;
+    let t = text.trim();
+    (!t.is_empty() && !t.contains(char::is_whitespace)).then(|| t.to_string())
+}
+
+/// GET with GitHub's headers, and the token when the request goes to api.github.com.
+fn gh_get(http: &reqwest::blocking::Client, url: &str, accept: &str) -> reqwest::blocking::RequestBuilder {
+    let req = http.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
+    match github_token() {
+        Some(token) if url.starts_with("https://api.github.com/") => req.bearer_auth(token),
+        _ => req,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -94,14 +124,16 @@ pub fn normalize_repo(repo: &str) -> Option<String> {
 pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
     let repo = normalize_repo(repo).ok_or_else(|| anyhow!("update repo should look like owner/name"))?;
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let resp = http
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
+    let resp = gh_get(http, &url, "application/vnd.github+json")
         .send()
         .with_context(|| format!("checking {url}"))?;
     match resp.status().as_u16() {
         200 => {}
-        404 => bail!("no published release found in github.com/{repo}"),
+        404 if github_token().is_none() => bail!(
+            "no published release found in github.com/{repo} (if the repo is private, put a token in {TOKEN_FILE})"
+        ),
+        404 => bail!("no published release found in github.com/{repo}, or the token can't read it"),
+        401 => bail!("GitHub rejected the token in {TOKEN_FILE} (expired or deleted?)"),
         403 | 429 => bail!("GitHub rate limit reached; try again later"),
         s => bail!("GitHub returned {s}"),
     }
@@ -109,17 +141,18 @@ pub fn latest(http: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
     if r.draft || r.prerelease {
         bail!("latest release is a draft or pre-release");
     }
+    // With a token, download through the API (the only way for private repos); otherwise the normal links.
+    let use_api = github_token().is_some();
+    let link = |a: &GhAsset| {
+        if use_api && !a.url.is_empty() { a.url.clone() } else { a.browser_download_url.clone() }
+    };
     let find = |pred: &dyn Fn(&str) -> bool| -> Option<Asset> {
         let a = r.assets.iter().find(|a| pred(&a.name))?;
         let sha_name = format!("{}.sha256", a.name);
         Some(Asset {
             name: a.name.clone(),
-            url: a.browser_download_url.clone(),
-            sha256_url: r
-                .assets
-                .iter()
-                .find(|x| x.name == sha_name)
-                .map(|x| x.browser_download_url.clone()),
+            url: link(a),
+            sha256_url: r.assets.iter().find(|x| x.name == sha_name).map(&link),
         })
     };
     Ok(Release {
@@ -164,9 +197,7 @@ struct GhReleaseBrief {
 pub fn recent(http: &reqwest::blocking::Client, repo: &str, count: usize) -> Result<Vec<NewsItem>> {
     let repo = normalize_repo(repo).ok_or_else(|| anyhow!("update repo should look like owner/name"))?;
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page={}", count.clamp(1, 20));
-    let resp = http
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
+    let resp = gh_get(http, &url, "application/vnd.github+json")
         .send()
         .with_context(|| format!("checking {url}"))?;
     if !resp.status().is_success() {
@@ -187,7 +218,9 @@ pub fn recent(http: &reqwest::blocking::Client, repo: &str, count: usize) -> Res
 }
 
 fn fetch_bytes(http: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
-    let resp = http.get(url).send().with_context(|| format!("GET {url}"))?;
+    // API asset addresses answer with the file itself when asked for octet-stream, then redirect to
+    // GitHub's storage; reqwest drops the token on that cross-host redirect.
+    let resp = gh_get(http, url, "application/octet-stream").send().with_context(|| format!("GET {url}"))?;
     if !resp.status().is_success() {
         bail!("GET {url} returned {}", resp.status());
     }
