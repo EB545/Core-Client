@@ -106,7 +106,15 @@ final class NewModules {
 	}
 
 	static final class PearlCooldown extends LinesModule {
-		private static final ItemStack PEARL = new ItemStack(Items.ENDER_PEARL);
+		// Made on first use: building an ItemStack while the mod loads crashes ("Components not bound yet").
+		private ItemStack pearl;
+
+		private ItemStack pearl() {
+			if (pearl == null) {
+				pearl = new ItemStack(Items.ENDER_PEARL);
+			}
+			return pearl;
+		}
 
 		PearlCooldown() {
 			super("pearl", "Pearl cooldown", false, 400, 36);
@@ -124,16 +132,16 @@ final class NewModules {
 
 		@Override
 		public boolean hasContent(Minecraft mc) {
-			return mc.player != null && mc.player.getCooldowns().isOnCooldown(PEARL);
+			return mc.player != null && mc.player.getCooldowns().isOnCooldown(pearl());
 		}
 
 		@Override
 		protected List<String> lines(Minecraft mc, boolean editing) {
-			if (mc.player == null || !mc.player.getCooldowns().isOnCooldown(PEARL)) {
+			if (mc.player == null || !mc.player.getCooldowns().isOnCooldown(pearl())) {
 				return editing ? List.of("Pearl: 0.8s") : List.of();
 			}
 			// Pearls have a one-second cooldown.
-			float left = mc.player.getCooldowns().getCooldownPercent(PEARL, 0f);
+			float left = mc.player.getCooldowns().getCooldownPercent(pearl(), 0f);
 			return List.of(String.format(Locale.ROOT, "Pearl: %.1fs", left));
 		}
 	}
