@@ -51,6 +51,12 @@ public final class Modules {
 		ALL.add(new ServerAddress());
 		MoreModules.addTo(ALL);
 		ExtraModules.addTo(ALL);
+		NewModules.addTo(ALL);
+	}
+
+	/** Whether a module is one of the recently added ones (the NEW chip in the menu). */
+	public static boolean isNew(String id) {
+		return NewModules.IDS.contains(id);
 	}
 
 	public static void resetLayout() {

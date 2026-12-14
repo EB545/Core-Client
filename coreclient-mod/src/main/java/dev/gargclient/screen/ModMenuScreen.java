@@ -1,9 +1,7 @@
 package dev.gargclient.screen;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,9 +13,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 import dev.gargclient.GargConfig;
 import dev.gargclient.module.HudModule;
@@ -29,16 +24,18 @@ public final class ModMenuScreen extends Screen {
 	private static final Style REGULAR = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "inter")));
 	private static final Style BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "inter_bold")));
 	private static final Style SMALL = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "inter_small")));
+	// Lucide line icons (ISC licence), bundled in assets/coreclient/font/icons.ttf.
+	private static final Style ICON = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("coreclient", "icons")));
 
 	private static Component styled(String s, MenuView.Style style) {
 		return Component.literal(s).withStyle(switch (style) {
 			case REGULAR -> REGULAR;
 			case BOLD -> BOLD;
 			case SMALL -> SMALL;
+			case ICON -> ICON;
 		});
 	}
 
-	private final Map<String, ItemStack> icons = new HashMap<>();
 	private final MenuView view = new MenuView(new GameModel());
 
 	public ModMenuScreen() {
@@ -117,10 +114,6 @@ public final class ModMenuScreen extends Screen {
 			return font.width(styled(s, style));
 		}
 
-		@Override
-		public void icon(String modId, int x, int y) {
-			g.item(icons.computeIfAbsent(modId, id -> new ItemStack(iconItem(id))), x, y);
-		}
 
 		@Override
 		public void preview(String modId, int x, int y, int w, int h) {
@@ -164,6 +157,16 @@ public final class ModMenuScreen extends Screen {
 		@Override
 		public String category() {
 			return m.category();
+		}
+
+		@Override
+		public int icon() {
+			return iconFor(m.id);
+		}
+
+		@Override
+		public boolean isNew() {
+			return Modules.isNew(m.id);
 		}
 
 		@Override
@@ -305,50 +308,93 @@ public final class ModMenuScreen extends Screen {
 		@Override
 		public void resetLayout() {
 			Modules.resetLayout();
+			GargConfig.get().save();
+		}
+
+		@Override
+		public List<String> profiles() {
+			GargConfig cfg = GargConfig.get();
+			cfg.ensureProfiles();
+			return new ArrayList<>(cfg.profiles.keySet());
+		}
+
+		@Override
+		public String activeProfile() {
+			return GargConfig.get().profile;
+		}
+
+		@Override
+		public void switchProfile(String name) {
+			GargConfig.get().switchProfile(name);
+		}
+
+		@Override
+		public void newProfile() {
+			GargConfig.get().newProfile();
+		}
+
+		@Override
+		public boolean renameProfile(String from, String to) {
+			return GargConfig.get().renameProfile(from, to);
+		}
+
+		@Override
+		public void deleteProfile(String name) {
+			GargConfig.get().deleteProfile(name);
 		}
 	}
 
-	// ---- icons ----
+	// ---- icons: Lucide codepoints in assets/coreclient/font/icons.ttf ----
 
-	private static Item iconItem(String id) {
+	private static int iconFor(String id) {
 		return switch (id) {
-			case "fps" -> Items.REDSTONE;
-			case "cps" -> Items.STONE_BUTTON;
-			case "coords" -> Items.MAP;
-			case "ping" -> Items.ENDER_EYE;
-			case "clock" -> Items.CLOCK;
-			case "sprint" -> Items.FEATHER;
-			case "keystrokes" -> Items.OAK_BUTTON;
-			case "armor" -> Items.IRON_CHESTPLATE;
-			case "potions" -> Items.POTION;
-			case "reach" -> Items.IRON_SWORD;
-			case "combo" -> Items.BLAZE_POWDER;
-			case "speed" -> Items.SUGAR;
-			case "items" -> Items.TOTEM_OF_UNDYING;
-			case "compass" -> Items.COMPASS;
-			case "memory" -> Items.COMPARATOR;
-			case "server" -> Items.NAME_TAG;
-			case "target" -> Items.TARGET;
-			case "armor_icons" -> Items.DIAMOND_CHESTPLATE;
-			case "health" -> Items.GOLDEN_APPLE;
-			case "daytime" -> Items.SUNFLOWER;
-			case "biome" -> Items.GRASS_BLOCK;
-			case "light" -> Items.TORCH;
-			case "session" -> Items.BOOK;
-			case "nearby" -> Items.PLAYER_HEAD;
-			case "rotation" -> Items.SPYGLASS;
-			case "cooldown" -> Items.DIAMOND_SWORD;
-			case "lowhealth" -> Items.REDSTONE_BLOCK;
-			case "durability" -> Items.ANVIL;
-			case "invfull" -> Items.CHEST;
-			case "helditem" -> Items.COBBLESTONE;
-			case "xp" -> Items.EXPERIENCE_BOTTLE;
-			case "nethercoords" -> Items.OBSIDIAN;
-			case "death" -> Items.RECOVERY_COMPASS;
-			case "weather" -> Items.WATER_BUCKET;
-			case "chunk" -> Items.FILLED_MAP;
-			case "entities" -> Items.ZOMBIE_HEAD;
-			default -> Items.PAPER;
+			case "fps" -> 0xE1BF; // gauge
+			case "cps" -> 0xE120; // mouse-pointer-click
+			case "coords" -> 0xE111; // map-pin
+			case "ping" -> 0xE1AE; // wifi
+			case "clock" -> 0xE087; // clock
+			case "sprint" -> 0xE3B9; // footprints
+			case "keystrokes" -> 0xE284; // keyboard
+			case "armor" -> 0xE158; // shield
+			case "potions" -> 0xE0D5; // flask-conical
+			case "reach" -> 0xE14B; // ruler
+			case "combo" -> 0xE0D2; // flame
+			case "speed" -> 0xE1B4; // zap
+			case "items" -> 0xE129; // package
+			case "compass" -> 0xE09B; // compass
+			case "memory" -> 0xE0A9; // cpu
+			case "server" -> 0xE153; // server
+			case "target" -> 0xE0AC; // crosshair
+			case "armor_icons" -> 0xE517; // shield-half
+			case "health" -> 0xE0F2; // heart
+			case "daytime" -> 0xE178; // sun
+			case "biome" -> 0xE2F5; // trees
+			case "light" -> 0xE1C2; // lightbulb
+			case "session" -> 0xE1E0; // timer
+			case "nearby" -> 0xE1A4; // users
+			case "rotation" -> 0xE2EA; // rotate-3d
+			case "cooldown" -> 0xE2B4; // swords
+			case "lowhealth" -> 0xE36E; // heart-pulse
+			case "durability" -> 0xE1B1; // wrench
+			case "invfull" -> 0xE2C8; // backpack
+			case "helditem" -> 0xE1D7; // hand
+			case "xp" -> 0xE412; // sparkles
+			case "nethercoords" -> 0xE529; // layers
+			case "death" -> 0xE221; // skull
+			case "weather" -> 0xE08E; // cloud-rain
+			case "chunk" -> 0xE0E9; // grid-3x3
+			case "entities" -> 0xE20E; // ghost
+			case "saturation" -> 0xE25B; // drumstick
+			case "arrows" -> 0xE493; // move-up-right
+			case "pearl" -> 0xE345; // circle-dot
+			case "distance" -> 0xE1C6; // move-horizontal
+			case "lookingat" -> 0xE0BA; // eye
+			case "falldist" -> 0xE1E1; // arrow-big-down
+			case "air" -> 0xE654; // bubbles
+			case "online" -> 0xE46E; // users-round
+			case "gamemode" -> 0xE0DF; // gamepad-2
+			case "date" -> 0xE063; // calendar
+			default -> 0xE29C; // puzzle
 		};
 	}
 }

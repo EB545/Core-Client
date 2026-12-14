@@ -7,20 +7,20 @@ import java.util.Locale;
 /**
  * The Right Shift menu, drawn through a small {@link Canvas} so it doesn't depend on Minecraft directly.
  *
- * Layout: a see-through slate panel with a header (logo, MODS / SETTINGS tabs, close), a left column
- * (overview and quick actions, Edit HUD layout at the bottom) and a main area: category chips and search
- * above a grid of mod tiles. A tile's border is green when the mod is on and red when it's off; click the
- * tile to switch it, click its gear for the mod's page (live preview, position).
+ * Layout: a see-through slate panel. Header: logo, MODS / SETTINGS tabs, close. Left column: profiles
+ * (click to switch, pencil to rename) and profile/layout buttons, with Edit HUD layout at the bottom.
+ * Main area: category chips and search above a grid of mod tiles; a tile's border is green when the mod is
+ * on and red when it's off. Click a tile to switch it, click its gear for the mod's page.
  */
 public final class MenuView {
 
 	public enum Style {
-		/** Body text. */
 		REGULAR,
-		/** Titles and names. */
 		BOLD,
 		/** Small letter-spaced capitals for tabs, chips and buttons. */
-		SMALL
+		SMALL,
+		/** The line-icon font. */
+		ICON
 	}
 
 	/** Drawing primitives, in GUI-scaled pixels. Colors are ARGB. */
@@ -30,9 +30,6 @@ public final class MenuView {
 		void text(String s, int x, int y, int color, Style style);
 
 		int width(String s, Style style);
-
-		/** The 16x16 icon for a mod. */
-		void icon(String modId, int x, int y);
 
 		/** Draw the mod itself, centered in the box, as it looks on the HUD. */
 		void preview(String modId, int x, int y, int w, int h);
@@ -50,6 +47,11 @@ public final class MenuView {
 		String description();
 
 		String category();
+
+		/** Codepoint of the mod's icon in the icon font. */
+		int icon();
+
+		boolean isNew();
 
 		boolean enabled();
 
@@ -80,36 +82,63 @@ public final class MenuView {
 		void set(String key, int value);
 
 		void resetLayout();
+
+		List<String> profiles();
+
+		String activeProfile();
+
+		void switchProfile(String name);
+
+		void newProfile();
+
+		/** False when the name is empty or already used. */
+		boolean renameProfile(String from, String to);
+
+		void deleteProfile(String name);
 	}
 
+	// ---- icon codepoints (Lucide) ----
+	private static final int I_GEAR = 0xE154;
+	private static final int I_SEARCH = 0xE151;
+	private static final int I_PENCIL = 0xE1F9;
+	private static final int I_X = 0xE1B2;
+	private static final int I_BACK = 0xE06E;
+	private static final int I_CHECK = 0xE06C;
+
 	// ---- palette ----
-	private static final int DIM = 0x50000000;
-	private static final int PANEL = 0xC41D222B;
-	private static final int PANEL_EDGE = 0x8C9AA3B2;
-	private static final int HEADER = 0xC0141820;
-	private static final int TILE = 0x5A0F1218;
-	private static final int TILE_HOVER = 0x7A2A3241;
-	private static final int ROW = 0x6A10141A;
-	private static final int CHIP = 0x9A34405A;
-	private static final int CHIP_HOVER = 0xC0435069;
-	private static final int FIELD = 0x8A0D1015;
-	private static final int OUTLINE = 0x5AB4BCC8;
-	private static final int DIVIDER = 0x40B4BCC8;
-	private static final int TEXT = 0xFFE9ECF1;
-	private static final int MUTED = 0xFF9CA3AF;
-	private static final int FAINT = 0xFF6E7684;
-	private static final int ON = 0xFF3FA866;
-	private static final int OFF = 0xFFBE4650;
+	private static final int DIM = 0x40000000;
+	private static final int PANEL = 0xB8252B36;
+	private static final int PANEL_EDGE = 0xA0A7B0BF;
+	private static final int HEADER = 0xB0151A22;
+	private static final int TILE = 0x8A1A1F28;
+	private static final int TILE_HOVER = 0xA0303745;
+	private static final int ROW = 0x8016191F;
+	private static final int ROW_ACTIVE = 0xB0353D4C;
+	private static final int CHIP = 0xC0364462;
+	private static final int CHIP_HOVER = 0xE04A5A7C;
+	private static final int CHIP_NEW = 0xC02B5D40;
+	private static final int CHIP_NEW_ON = 0xFF2F9455;
+	private static final int FIELD = 0x8A10131A;
+	private static final int OUTLINE = 0x60B4BCC8;
+	private static final int DIVIDER = 0x48B4BCC8;
+	private static final int TEXT = 0xFFEDF0F4;
+	private static final int MUTED = 0xFFA4ABB7;
+	private static final int FAINT = 0xFF737B89;
+	private static final int ON = 0xFF3FB36A;
+	private static final int OFF = 0xFFC9474F;
 
 	public static final int[] ACCENTS = {0xFF4C8BF5, 0xFF55D6E8, 0xFF4ADE80, 0xFFF28C38, 0xFFFF5C5C, 0xFFFF6FB5, 0xFFA678FF};
 	public static final int[] TEXT_COLORS = {0xFFFFFFFF, 0xFFD0D3DA, 0xFF55FFFF, 0xFFFFFF55, 0xFF55FF55, 0xFFFF88CC};
 	public static final int[] BG_ALPHAS = {0x00, 0x40, 0x6F, 0xA0, 0xD0};
 	private static final String[] BG_NAMES = {"Off", "Light", "Normal", "Dark", "Solid"};
 
-	private static final String[] CATEGORIES = {"All", "Combat", "Player", "World", "Info"};
+	private static final String[] CHIPS = {"ALL", "NEW", "COMBAT", "PLAYER", "WORLD", "INFO"};
+	private static final String[] CHIP_CATEGORY = {null, null, "Combat", "Player", "World", "Info"};
+	private static final int NEW_CHIP = 1;
 
 	private static final int HEADER_H = 30;
 	private static final int LEFT_W = 118;
+	private static final int TILE_H = 24;
 
 	private enum Tab { MODS, SETTINGS }
 
@@ -126,7 +155,7 @@ public final class MenuView {
 	public int height;
 
 	private static Tab tab = Tab.MODS;
-	private static int category;
+	private static int chip;
 	private String search = "";
 	private boolean searchFocused;
 	private String open;
@@ -137,8 +166,13 @@ public final class MenuView {
 	private int contentW;
 	private int contentH;
 	private long resetArmedAt = -10_000L;
+	private long deleteArmedAt = -10_000L;
 	private long now;
 	private boolean clipHits;
+	/** Profile being renamed, and the text typed so far. */
+	private String renaming;
+	private String renameText = "";
+	private boolean renameError;
 
 	public MenuView(Model model) {
 		this.model = model;
@@ -156,65 +190,66 @@ public final class MenuView {
 		int ph = Math.min(306, height - 20);
 		int px = (width - pw) / 2;
 		int py = (height - ph) / 2;
-		hits.add(new Hit(0, 0, width, height, () -> searchFocused = false));
+		hits.add(new Hit(0, 0, width, height, this::blur));
 
 		round(c, px, py, pw, ph, R_MED, ALL, PANEL);
 		outline(c, px, py, pw, ph, R_MED, PANEL_EDGE);
 		round(c, px + 1, py + 1, pw - 2, HEADER_H - 1, R_SMALL, TL | TR, HEADER);
 		c.fill(px + 1, py + HEADER_H, px + pw - 1, py + HEADER_H + 1, DIVIDER);
-		hits.add(new Hit(px, py, pw, ph, () -> { }));
+		hits.add(new Hit(px, py, pw, ph, this::blur));
 
 		header(c, px, py, pw, mx, my);
 
-		int bodyY = py + HEADER_H + 7;
-		int bodyH = ph - HEADER_H - 14;
-		leftColumn(c, px + 7, bodyY, LEFT_W, bodyH, mx, my);
-		c.fill(px + 7 + LEFT_W + 6, bodyY, px + 7 + LEFT_W + 7, bodyY + bodyH, DIVIDER);
+		int bodyY = py + HEADER_H + 8;
+		int bodyH = ph - HEADER_H - 15;
+		leftColumn(c, px + 8, bodyY, LEFT_W, bodyH, mx, my);
 
-		int x = px + 7 + LEFT_W + 13;
+		int x = px + 8 + LEFT_W + 10;
 		int w = px + pw - 8 - x;
 		if (tab == Tab.SETTINGS) {
-			contentX = x;
-			contentY = bodyY;
-			contentW = w;
-			contentH = bodyH;
+			setContent(x, bodyY, w, bodyH);
 			settings(c, mx, my);
 			return;
 		}
 		Mod opened = open == null ? null : find(open);
 		if (opened != null) {
-			contentX = x;
-			contentY = bodyY + 26;
-			contentW = w;
-			contentH = bodyH - 26;
+			setContent(x, bodyY + 26, w, bodyH - 26);
 			modPage(c, opened, x, bodyY, w, mx, my);
 		} else {
 			open = null;
 			chips(c, x, bodyY, w, mx, my);
-			contentX = x;
-			contentY = bodyY + 23;
-			contentW = w;
-			contentH = bodyH - 23;
+			setContent(x, bodyY + 24, w, bodyH - 24);
 			grid(c, filtered(), mx, my);
 		}
 	}
 
+	private void setContent(int x, int y, int w, int h) {
+		contentX = x;
+		contentY = y;
+		contentW = w;
+		contentH = h;
+	}
+
+	private void blur() {
+		searchFocused = false;
+		commitRename();
+	}
+
 	private void header(Canvas c, int px, int py, int pw, int mx, int my) {
 		int acc = accent();
-		// Logo: an accent ring with a dot, then the name.
 		int lx = px + 12;
 		int ly = py + 8;
 		outline(c, lx, ly, 14, 14, R_MED, acc);
 		outline(c, lx + 1, ly + 1, 12, 12, R_MED, withAlpha(acc, 0x70));
 		round(c, lx + 4, ly + 4, 6, 6, R_SMALL, ALL, acc);
 		c.text("CORE", lx + 21, ly + 3, TEXT, Style.BOLD);
-		c.text("CLIENT", lx + 21 + c.width("CORE", Style.BOLD) + 3, ly + 3, MUTED, Style.REGULAR);
+		c.text("CLIENT", lx + 21 + c.width("CORE", Style.BOLD) + 3, ly + 3, 0xFFC7CDD6, Style.REGULAR);
 
-		int tx = px + 136;
+		int tx = px + 152;
 		tx = tabButton(c, tx, py + 7, "MODS", tab == Tab.MODS, mx, my, () -> {
 			tab = Tab.MODS;
 			scroll = 0;
-		}) + 5;
+		}) + 6;
 		tabButton(c, tx, py + 7, "SETTINGS", tab == Tab.SETTINGS, mx, my, () -> {
 			tab = Tab.SETTINGS;
 			searchFocused = false;
@@ -223,105 +258,174 @@ public final class MenuView {
 
 		int cx = px + pw - 24;
 		boolean hover = inside(mx, my, cx, py + 7, 16, 16);
-		round(c, cx, py + 7, 16, 16, R_SMALL, ALL, hover ? 0x60FFFFFF : 0x28FFFFFF);
-		outline(c, cx, py + 7, 16, 16, R_SMALL, hover ? 0xC0FFFFFF : OUTLINE);
-		cross(c, cx + 8, py + 15, TEXT);
+		round(c, cx, py + 7, 16, 16, R_SMALL, ALL, hover ? 0x70FFFFFF : 0x30FFFFFF);
+		outline(c, cx, py + 7, 16, 16, R_SMALL, hover ? 0xD0FFFFFF : 0x80FFFFFF);
+		glyph(c, I_X, cx + 3, py + 10, TEXT);
 		hits.add(new Hit(cx, py + 7, 16, 16, model::close));
 	}
 
 	private int tabButton(Canvas c, int x, int y, String label, boolean active, int mx, int my, Runnable action) {
-		int w = spacedWidth(c, label) + 20;
+		int w = spacedWidth(c, label, 2) + 22;
 		int h = 16;
 		boolean hover = inside(mx, my, x, y, w, h);
-		round(c, x, y, w, h, R_SMALL, ALL, active ? 0x4AFFFFFF : hover ? 0x26FFFFFF : 0x14FFFFFF);
+		round(c, x, y, w, h, R_SMALL, ALL, active ? 0x50FFFFFF : hover ? 0x2CFFFFFF : 0x18FFFFFF);
 		outline(c, x, y, w, h, R_SMALL, active ? 0xB0FFFFFF : OUTLINE);
-		spaced(c, label, x + 10, y + 5, active ? TEXT : MUTED);
+		spaced(c, label, x + 11, y + 5, active ? TEXT : MUTED, 2);
 		hits.add(new Hit(x, y, w, h, action));
 		return x + w;
 	}
 
-	private void leftColumn(Canvas c, int x, int y, int w, int h, int mx, int my) {
-		List<? extends Mod> mods = model.mods();
-		int on = 0;
-		for (Mod m : mods) {
-			if (m.enabled()) {
-				on++;
-			}
-		}
-		spaced(c, "OVERVIEW", x + 2, y + 2, FAINT);
-		int ry = y + 12;
-		infoRow(c, x, ry, w, "Mods on", String.valueOf(on), ON);
-		infoRow(c, x, ry + 17, w, "Mods off", String.valueOf(mods.size() - on), OFF);
-		infoRow(c, x, ry + 34, w, "Total", String.valueOf(mods.size()), MUTED);
+	// ---- left column: profiles ----
 
+	private void leftColumn(Canvas c, int x, int y, int w, int h, int mx, int my) {
+		List<String> profiles = model.profiles();
+		String active = model.activeProfile();
+
+		int rowH = 16;
+		int buttonsTop = y + h - 18 - 4 - 15 * 4;
+		int maxRows = Math.max(1, (buttonsTop - 6 - y) / (rowH + 1));
+		int ry = y;
+		for (int i = 0; i < profiles.size() && i < maxRows; i++) {
+			String name = profiles.get(i);
+			profileRow(c, x, ry, w, rowH, name, name.equals(active), mx, my);
+			ry += rowH + 1;
+		}
+
+		// Buttons, bottom up: Edit HUD layout, then layout and profile actions.
 		int by = y + h - 18;
-		smallButton(c, x, by, w, 16, "EDIT HUD LAYOUT", true, mx, my, model::openEditor);
-		boolean armed = now - resetArmedAt < 3000;
-		smallButton(c, x + 2, by - 26, w - 4, 13, armed ? "CLICK TO CONFIRM" : "RESET LAYOUT", false, mx, my, () -> {
+		smallButton(c, x, by, w, 18, "EDIT HUD LAYOUT", true, mx, my, model::openEditor);
+		int b = by - 6 - 13;
+		boolean resetArmed = now - resetArmedAt < 3000;
+		smallButton(c, x + 3, b, w - 6, 13, resetArmed ? "CLICK TO CONFIRM" : "RESET LAYOUT", false, mx, my, () -> {
 			if (now - resetArmedAt < 3000) {
 				model.resetLayout();
-				resetArmedAt = 0;
+				resetArmedAt = -10_000L;
 			} else {
 				resetArmedAt = now;
 			}
 		});
-		int half = (w - 4 - 4) / 2;
-		smallButton(c, x + 2, by - 43, half, 13, "ALL ON", false, mx, my, () -> model.setAll(true));
-		smallButton(c, x + 2 + half + 4, by - 43, half, 13, "ALL OFF", false, mx, my, () -> model.setAll(false));
+		b -= 15;
+		boolean deleteArmed = now - deleteArmedAt < 3000;
+		if (profiles.size() > 1) {
+			smallButton(c, x + 3, b, w - 6, 13, deleteArmed ? "CLICK TO DELETE" : "DELETE PROFILE", false, mx, my, () -> {
+				if (now - deleteArmedAt < 3000) {
+					model.deleteProfile(model.activeProfile());
+					deleteArmedAt = -10_000L;
+				} else {
+					deleteArmedAt = now;
+				}
+			});
+		}
+		b -= 15;
+		smallButton(c, x + 3, b, w - 6, 13, "SAVE AS NEW PROFILE", false, mx, my, () -> {
+			model.newProfile();
+			renaming = model.activeProfile();
+			renameText = renaming;
+			renameError = false;
+		});
+		b -= 15;
+		int half = (w - 6 - 4) / 2;
+		smallButton(c, x + 3, b, half, 13, "ALL ON", false, mx, my, () -> model.setAll(true));
+		smallButton(c, x + 3 + half + 4, b, half, 13, "ALL OFF", false, mx, my, () -> model.setAll(false));
 	}
 
-	private void infoRow(Canvas c, int x, int y, int w, String label, String value, int valueColor) {
-		round(c, x, y, w, 15, R_SMALL, ALL, ROW);
-		c.text(label, x + 7, y + 4, MUTED, Style.REGULAR);
-		c.text(value, x + w - 7 - c.width(value, Style.BOLD), y + 4, valueColor, Style.BOLD);
+	private void profileRow(Canvas c, int x, int y, int w, int h, String name, boolean active, int mx, int my) {
+		boolean editing = name.equals(renaming);
+		boolean hover = inside(mx, my, x, y, w, h);
+		round(c, x, y, w, h, R_SMALL, ALL, active ? ROW_ACTIVE : hover ? 0x90252A33 : ROW);
+		if (active) {
+			c.fill(x, y + 3, x + 2, y + h - 3, accent());
+		}
+		if (editing) {
+			outline(c, x, y, w, h, R_SMALL, renameError ? OFF : accent());
+			boolean caret = (now / 500) % 2 == 0;
+			c.text(fitStart(c, renameText, w - 28) + (caret ? "|" : ""), x + 7, y + 4, TEXT, Style.REGULAR);
+			glyph(c, I_CHECK, x + w - 14, y + 3, ON);
+			hits.add(new Hit(x, y, w - 16, h, () -> { }));
+			hits.add(new Hit(x + w - 16, y, 16, h, this::commitRename));
+			return;
+		}
+		spacedLower(c, fit(c, name, w - 30), x + 7, y + 4, active ? TEXT : MUTED);
+		boolean penHover = inside(mx, my, x + w - 16, y, 16, h);
+		glyph(c, I_PENCIL, x + w - 14, y + 3, penHover ? TEXT : hover || active ? MUTED : FAINT);
+		hits.add(new Hit(x, y, w - 16, h, () -> {
+			commitRename();
+			model.switchProfile(name);
+		}));
+		hits.add(new Hit(x + w - 16, y, 16, h, () -> {
+			commitRename();
+			renaming = name;
+			renameText = name;
+			renameError = false;
+		}));
+	}
+
+	private void commitRename() {
+		if (renaming == null) {
+			return;
+		}
+		if (model.renameProfile(renaming, renameText)) {
+			renaming = null;
+		} else if (renameText.isBlank()) {
+			renaming = null; // empty: keep the old name
+		} else {
+			renameError = true; // name already used; keep editing
+		}
 	}
 
 	private void smallButton(Canvas c, int x, int y, int w, int h, String label, boolean primary, int mx, int my, Runnable action) {
 		boolean hover = inside(mx, my, x, y, w, h);
 		int acc = accent();
 		if (primary) {
-			round(c, x, y, w, h, R_SMALL, ALL, hover ? lighten(acc, 25) : acc);
-			outline(c, x, y, w, h, R_SMALL, lighten(acc, 50));
+			round(c, x, y, w, h, R_SMALL, ALL, hover ? lighten(acc, 22) : acc);
+			outline(c, x, y, w, h, R_SMALL, lighten(acc, 60));
 		} else {
-			round(c, x, y, w, h, R_SMALL, ALL, hover ? 0x30FFFFFF : 0x10FFFFFF);
+			round(c, x, y, w, h, R_SMALL, ALL, hover ? 0x34FFFFFF : 0x12FFFFFF);
 			outline(c, x, y, w, h, R_SMALL, hover ? 0xA0FFFFFF : OUTLINE);
 		}
-		spaced(c, label, x + (w - spacedWidth(c, label)) / 2, y + (h - 6) / 2, primary || hover ? TEXT : MUTED);
+		spaced(c, label, x + (w - spacedWidth(c, label, 1)) / 2, y + (h - 6) / 2, primary || hover ? TEXT : 0xFFB9C0CB, 1);
 		addHit(x, y, w, h, action);
 	}
+
+	// ---- mods ----
 
 	private void chips(Canvas c, int x, int y, int w, int mx, int my) {
 		int cx = x;
 		boolean searching = !search.isBlank();
-		for (int i = 0; i < CATEGORIES.length; i++) {
-			String label = CATEGORIES[i].toUpperCase(Locale.ROOT);
-			int cw = spacedWidth(c, label) + 16;
-			boolean active = i == category && !searching;
+		for (int i = 0; i < CHIPS.length; i++) {
+			String label = CHIPS[i];
+			int cw = spacedWidth(c, label, 2) + 14;
+			boolean active = i == chip && !searching;
 			boolean hover = inside(mx, my, cx, y, cw, 16);
-			int fill = active ? accent() : hover ? CHIP_HOVER : CHIP;
+			int fill;
+			if (i == NEW_CHIP) {
+				fill = active ? CHIP_NEW_ON : hover ? 0xE0357550 : CHIP_NEW;
+			} else {
+				fill = active ? accent() : hover ? CHIP_HOVER : CHIP;
+			}
 			round(c, cx, y, cw, 16, R_SMALL, ALL, fill);
 			if (active) {
-				outline(c, cx, y, cw, 16, R_SMALL, lighten(accent(), 50));
+				outline(c, cx, y, cw, 16, R_SMALL, lighten(fill, 60));
 			}
-			spaced(c, label, cx + 8, y + 5, active ? 0xFFFFFFFF : 0xFFC9D2E3);
+			int textColor = i == NEW_CHIP && !active ? 0xFF8FE3AE : active ? 0xFFFFFFFF : 0xFFC7D3EA;
+			spaced(c, label, cx + 7, y + 5, textColor, 2);
 			int chosen = i;
 			hits.add(new Hit(cx, y, cw, 16, () -> {
-				category = chosen;
+				chip = chosen;
 				search = "";
 				scroll = 0;
 			}));
 			cx += cw + 4;
 		}
 
-		// Search fills the rest of the row.
 		int sx = cx + 4;
 		int sw = x + w - sx;
-		if (sw < 60) {
+		if (sw < 50) {
 			return;
 		}
 		round(c, sx, y, sw, 16, R_SMALL, ALL, FIELD);
 		outline(c, sx, y, sw, 16, R_SMALL, searchFocused ? accent() : OUTLINE);
-		magnifier(c, sx + 8, y + 7, searchFocused ? TEXT : FAINT);
+		glyph(c, I_SEARCH, sx + 4, y + 3, searchFocused ? TEXT : FAINT);
 		boolean caret = searchFocused && (now / 500) % 2 == 0;
 		if (search.isEmpty() && !searchFocused) {
 			c.text("search...", sx + 17, y + 4, FAINT, Style.REGULAR);
@@ -329,10 +433,10 @@ public final class MenuView {
 			c.text(fitStart(c, search, sw - 32) + (caret ? "|" : ""), sx + 17, y + 4, TEXT, Style.REGULAR);
 		}
 		if (!search.isEmpty()) {
-			int bx = sx + sw - 12;
-			cross(c, bx + 3, y + 8, inside(mx, my, bx - 2, y, 14, 16) ? TEXT : FAINT);
+			int bx = sx + sw - 14;
+			glyph(c, I_X, bx, y + 3, inside(mx, my, bx, y, 14, 16) ? TEXT : FAINT);
 			hits.add(new Hit(sx, y, sw - 14, 16, () -> searchFocused = true));
-			hits.add(new Hit(bx - 2, y, 14, 16, () -> {
+			hits.add(new Hit(bx, y, 14, 16, () -> {
 				search = "";
 				scroll = 0;
 			}));
@@ -343,18 +447,17 @@ public final class MenuView {
 
 	private void grid(Canvas c, List<Mod> list, int mx, int my) {
 		if (list.isEmpty()) {
-			c.text(search.isBlank() ? "Nothing in this category." : "No mods match \"" + search + "\".",
+			c.text(search.isBlank() ? "Nothing here yet." : "No mods match \"" + search + "\".",
 					contentX + 2, contentY + 4, MUTED, Style.REGULAR);
 			maxScroll = 0;
 			return;
 		}
 		int gap = 6;
-		int usable = contentW - 6;
+		int usable = contentW - 7;
 		int cols = usable >= 300 ? 3 : 2;
 		int tileW = (usable - gap * (cols - 1)) / cols;
-		int tileH = 24;
 		int rows = (list.size() + cols - 1) / cols;
-		int total = rows * (tileH + gap) - gap;
+		int total = rows * (TILE_H + gap) - gap;
 		clampScroll(total);
 
 		c.scissor(contentX, contentY, contentX + contentW, contentY + contentH);
@@ -363,26 +466,31 @@ public final class MenuView {
 		for (int i = 0; i < list.size(); i++) {
 			Mod m = list.get(i);
 			int x = contentX + (i % cols) * (tileW + gap);
-			int y = contentY + (i / cols) * (tileH + gap) - (int) scroll;
-			if (y + tileH < contentY || y > contentY + contentH) {
+			int y = contentY + (i / cols) * (TILE_H + gap) - (int) scroll;
+			if (y + TILE_H < contentY || y > contentY + contentH) {
 				continue;
 			}
 			int gearX = x + tileW - 22;
-			boolean hoverTile = mouseIn && inside(mx, my, x, y, tileW - 22, tileH);
-			boolean hoverGear = mouseIn && inside(mx, my, gearX, y, 22, tileH);
+			boolean hoverTile = mouseIn && inside(mx, my, x, y, tileW - 22, TILE_H);
+			boolean hoverGear = mouseIn && inside(mx, my, gearX, y, 22, TILE_H);
 			int border = m.enabled() ? ON : OFF;
-			round(c, x, y, tileW, tileH, R_SMALL, ALL, hoverTile || hoverGear ? TILE_HOVER : TILE);
-			outline(c, x, y, tileW, tileH, R_SMALL, hoverTile ? 0xF0FFFFFF : border);
-			if (hoverTile) {
-				outline(c, x + 1, y + 1, tileW - 2, tileH - 2, R_SMALL, withAlpha(border, 0x90));
-			}
-			c.icon(m.id(), x + 5, y + 4);
-			c.text(fit(c, m.name(), tileW - 28 - 26), x + 26, y + 8, m.enabled() ? TEXT : 0xFFC3C8D0, Style.REGULAR);
-			c.fill(gearX, y + 6, gearX + 1, y + tileH - 6, DIVIDER);
-			gear(c, gearX + 11, y + tileH / 2, hoverGear ? 0xFFFFFFFF : 0xFFB5BCC7);
+			round(c, x, y, tileW, TILE_H, R_SMALL, ALL, hoverTile || hoverGear ? TILE_HOVER : TILE);
+			outline(c, x, y, tileW, TILE_H, R_SMALL, hoverTile ? 0xE8FFFFFF : border);
 
-			addHit(x, y, tileW - 22, tileH, () -> model.toggle(m));
-			addHit(gearX, y, 22, tileH, () -> {
+			glyph(c, m.icon(), x + 6, y + 7, m.enabled() ? 0xFFE2E7EE : 0xFFB3BAC5);
+			String name = fit(c, m.name(), tileW - 24 - 30);
+			c.text(name, x + 22, y + 8, m.enabled() ? TEXT : 0xFFC9CED6, Style.REGULAR);
+			if (m.isNew()) {
+				int nx = x + 22 + c.width(name, Style.REGULAR) + 4;
+				if (nx + 4 < gearX - 4) {
+					round(c, nx, y + 10, 4, 4, R_SMALL, ALL, ON);
+				}
+			}
+			c.fill(gearX, y + 6, gearX + 1, y + TILE_H - 6, DIVIDER);
+			glyph(c, I_GEAR, gearX + 6, y + 7, hoverGear ? 0xFFFFFFFF : 0xFFC3CAD4);
+
+			addHit(x, y, tileW - 22, TILE_H, () -> model.toggle(m));
+			addHit(gearX, y, 22, TILE_H, () -> {
 				open = m.id();
 				searchFocused = false;
 			});
@@ -393,22 +501,21 @@ public final class MenuView {
 	}
 
 	private void modPage(Canvas c, Mod m, int x, int y, int w, int mx, int my) {
-		// Back + title row
-		int bw = spacedWidth(c, "BACK") + 26;
+		int bw = spacedWidth(c, "BACK", 2) + 26;
 		boolean backHover = inside(mx, my, x, y, bw, 16);
 		round(c, x, y, bw, 16, R_SMALL, ALL, backHover ? CHIP_HOVER : CHIP);
-		chevronLeft(c, x + 9, y + 8, TEXT);
-		spaced(c, "BACK", x + 16, y + 5, TEXT);
+		glyph(c, I_BACK, x + 4, y + 3, TEXT);
+		spaced(c, "BACK", x + 16, y + 5, TEXT, 2);
 		hits.add(new Hit(x, y, bw, 16, () -> open = null));
-		c.icon(m.id(), x + bw + 8, y);
-		c.text(m.name(), x + bw + 29, y + 1, TEXT, Style.BOLD);
-		c.text(fit(c, m.description(), w - bw - 40), x + bw + 29, y + 10, MUTED, Style.REGULAR);
+		glyph(c, m.icon(), x + bw + 9, y + 3, TEXT);
+		c.text(m.name(), x + bw + 26, y + 1, TEXT, Style.BOLD);
+		c.text(fit(c, m.description(), w - bw - 40), x + bw + 26, y + 10, MUTED, Style.REGULAR);
 
 		int cy = contentY;
 		int previewH = 78;
-		round(c, x, cy, w, previewH, R_SMALL, ALL, 0x7A0B0E13);
+		round(c, x, cy, w, previewH, R_SMALL, ALL, 0x900C0F14);
 		outline(c, x, cy, w, previewH, R_SMALL, OUTLINE);
-		spaced(c, "PREVIEW", x + 7, cy + 6, FAINT);
+		spaced(c, "PREVIEW", x + 7, cy + 6, FAINT, 2);
 		c.scissor(x + 1, cy + 1, x + w - 1, cy + previewH - 1);
 		c.preview(m.id(), x, cy + 8, w, previewH - 8);
 		c.noScissor();
@@ -427,16 +534,19 @@ public final class MenuView {
 		round(c, x, cy, w, rowH, R_SMALL, ALL, TILE);
 		outline(c, x, cy, w, rowH, R_SMALL, OUTLINE);
 		c.text("Position", x + 9, cy + 6, TEXT, Style.BOLD);
-		c.text("x " + m.x() + ", y " + m.y(), x + 9, cy + 15, MUTED, Style.REGULAR);
+		c.text(fit(c, "x " + m.x() + ", y " + m.y() + "  ·  saved in " + model.activeProfile(), w - 140),
+				x + 9, cy + 15, MUTED, Style.REGULAR);
 		int b = 54;
 		smallButton(c, x + w - 8 - b, cy + 7, b, 13, "RESET", false, mx, my, () -> model.resetPosition(m));
 		smallButton(c, x + w - 13 - b * 2, cy + 7, b, 13, "MOVE", false, mx, my, model::openEditor);
 		maxScroll = 0;
 	}
 
+	// ---- settings ----
+
 	private void settings(Canvas c, int mx, int my) {
 		int x = contentX;
-		int w = contentW - 6;
+		int w = contentW - 7;
 		int rowH = 26;
 		int total = 12 + rowH * 4 + 8 + 12 + rowH * 4 + 2;
 		clampScroll(total);
@@ -445,7 +555,7 @@ public final class MenuView {
 		clipHits = true;
 		int y = contentY - (int) scroll;
 
-		spaced(c, "GAMEPLAY", x + 2, y + 2, FAINT);
+		spaced(c, "GAMEPLAY", x + 2, y + 2, FAINT, 2);
 		y += 12;
 		y = switchRow(c, x, y, w, "Toggle sprint", "Press V to keep sprinting", "toggleSprint");
 		y = switchRow(c, x, y, w, "Toggle sneak", "Bind a key for it in Controls", "toggleSneak");
@@ -457,7 +567,7 @@ public final class MenuView {
 				() -> model.set("zoomFov", Math.min(70, fov + 5)));
 		y += rowH + 8;
 
-		spaced(c, "LOOK", x + 2, y + 2, FAINT);
+		spaced(c, "LOOK", x + 2, y + 2, FAINT, 2);
 		y += 12;
 		settingRow(c, x, y, w, "Accent color", "Menu highlights", OUTLINE);
 		swatches(c, x + w - 9, y + 7, ACCENTS, "accentColor", mx, my);
@@ -497,7 +607,6 @@ public final class MenuView {
 		return y + 26;
 	}
 
-	/** A small switch, 18x10. */
 	private void toggle(Canvas c, int x, int y, boolean on) {
 		round(c, x, y, 18, 10, R_PILL, ALL, on ? ON : 0xFF4A515E);
 		round(c, on ? x + 10 : x + 2, y + 2, 6, 6, R_SMALL, ALL, 0xFFFFFFFF);
@@ -506,8 +615,8 @@ public final class MenuView {
 	private void stepper(Canvas c, int x, int y, int w, String value, int mx, int my, Runnable down, Runnable up) {
 		round(c, x, y, w, 14, R_SMALL, ALL, FIELD);
 		outline(c, x, y, w, 14, R_SMALL, OUTLINE);
-		chevronLeft(c, x + 7, y + 7, inside(mx, my, x, y, 14, 14) ? TEXT : MUTED);
-		chevronRight(c, x + w - 8, y + 7, inside(mx, my, x + w - 14, y, 14, 14) ? TEXT : MUTED);
+		c.text("‹", x + 5, y + 3, inside(mx, my, x, y, 14, 14) ? TEXT : MUTED, Style.BOLD);
+		c.text("›", x + w - 9, y + 3, inside(mx, my, x + w - 14, y, 14, 14) ? TEXT : MUTED, Style.BOLD);
 		c.text(value, x + (w - c.width(value, Style.REGULAR)) / 2, y + 3, TEXT, Style.REGULAR);
 		addHit(x, y, 14, 14, down);
 		addHit(x + w - 14, y, 14, 14, up);
@@ -568,75 +677,38 @@ public final class MenuView {
 		round(c, x, thumbY, 3, thumbH, R_SMALL, ALL, 0xC0C3C9D3);
 	}
 
-	// ---- letter-spaced small capitals ----
+	private static void glyph(Canvas c, int codepoint, int x, int y, int color) {
+		c.text(new String(Character.toChars(codepoint)), x, y, color, Style.ICON);
+	}
 
-	private static final int SPACING = 1;
+	// ---- letter-spaced text ----
 
-	private static void spaced(Canvas c, String s, int x, int y, int color) {
+	/** Small capitals with extra space between letters. */
+	private static void spaced(Canvas c, String s, int x, int y, int color, int spacing) {
 		int cx = x;
 		for (int i = 0; i < s.length(); i++) {
 			String ch = String.valueOf(s.charAt(i));
 			c.text(ch, cx, y, color, Style.SMALL);
-			cx += c.width(ch, Style.SMALL) + SPACING;
+			cx += c.width(ch, Style.SMALL) + spacing;
 		}
 	}
 
-	private static int spacedWidth(Canvas c, String s) {
+	private static int spacedWidth(Canvas c, String s, int spacing) {
 		int w = 0;
 		for (int i = 0; i < s.length(); i++) {
-			w += c.width(String.valueOf(s.charAt(i)), Style.SMALL) + SPACING;
+			w += c.width(String.valueOf(s.charAt(i)), Style.SMALL) + spacing;
 		}
-		return Math.max(0, w - SPACING);
+		return Math.max(0, w - spacing);
 	}
 
-	// ---- glyphs drawn from rectangles ----
-
-	private static void cross(Canvas c, int cx, int cy, int color) {
-		for (int i = -3; i <= 3; i++) {
-			c.fill(cx + i, cy + i, cx + i + 1, cy + i + 1, color);
-			c.fill(cx + i, cy - i, cx + i + 1, cy - i + 1, color);
+	/** Profile names: regular letters, slightly spaced. */
+	private static void spacedLower(Canvas c, String s, int x, int y, int color) {
+		int cx = x;
+		for (int i = 0; i < s.length(); i++) {
+			String ch = String.valueOf(s.charAt(i));
+			c.text(ch, cx, y, color, Style.REGULAR);
+			cx += c.width(ch, Style.REGULAR) + 1;
 		}
-	}
-
-	private static void chevronLeft(Canvas c, int cx, int cy, int color) {
-		for (int i = 0; i <= 3; i++) {
-			c.fill(cx - 2 + i, cy - i, cx - 1 + i, cy - i + 1, color);
-			c.fill(cx - 2 + i, cy + i, cx - 1 + i, cy + i + 1, color);
-		}
-	}
-
-	private static void chevronRight(Canvas c, int cx, int cy, int color) {
-		for (int i = 0; i <= 3; i++) {
-			c.fill(cx + 1 - i, cy - i, cx + 2 - i, cy - i + 1, color);
-			c.fill(cx + 1 - i, cy + i, cx + 2 - i, cy + i + 1, color);
-		}
-	}
-
-	/** A small gear: a ring with eight teeth. */
-	private static void gear(Canvas c, int cx, int cy, int color) {
-		c.fill(cx - 3, cy - 3, cx + 3, cy + 3, color);
-		c.fill(cx - 1, cy - 1, cx + 1, cy + 1, 0xFF1A1F27);
-		c.fill(cx - 1, cy - 5, cx + 1, cy - 3, color);
-		c.fill(cx - 1, cy + 3, cx + 1, cy + 5, color);
-		c.fill(cx - 5, cy - 1, cx - 3, cy + 1, color);
-		c.fill(cx + 3, cy - 1, cx + 5, cy + 1, color);
-		c.fill(cx - 4, cy - 4, cx - 2, cy - 2, color);
-		c.fill(cx + 2, cy - 4, cx + 4, cy - 2, color);
-		c.fill(cx - 4, cy + 2, cx - 2, cy + 4, color);
-		c.fill(cx + 2, cy + 2, cx + 4, cy + 4, color);
-	}
-
-	private static void magnifier(Canvas c, int cx, int cy, int color) {
-		c.fill(cx - 2, cy - 4, cx + 2, cy - 3, color);
-		c.fill(cx - 2, cy + 1, cx + 2, cy + 2, color);
-		c.fill(cx - 4, cy - 2, cx - 3, cy, color);
-		c.fill(cx + 2, cy - 2, cx + 3, cy, color);
-		c.fill(cx - 3, cy - 3, cx - 2, cy - 2, color);
-		c.fill(cx + 2, cy - 3, cx + 3, cy - 2, color);
-		c.fill(cx - 3, cy, cx - 2, cy + 1, color);
-		c.fill(cx + 2, cy, cx + 3, cy + 1, color);
-		c.fill(cx + 3, cy + 2, cx + 4, cy + 3, color);
-		c.fill(cx + 4, cy + 3, cx + 5, cy + 4, color);
 	}
 
 	// =====================================================================
@@ -647,11 +719,8 @@ public final class MenuView {
 			Hit h = hits.get(i);
 			if (h.contains(mx, my)) {
 				searchFocused = false;
-				if (i == 0) {
-					return false; // the dimmed world around the panel
-				}
 				h.action().run();
-				return true;
+				return i != 0; // index 0 is the dimmed world around the panel
 			}
 		}
 		return false;
@@ -667,6 +736,17 @@ public final class MenuView {
 
 	/** GLFW key codes. Escape returns false when there's nothing to back out of, so the screen closes. */
 	public boolean key(int key) {
+		if (renaming != null) {
+			if (key == 256) {
+				renaming = null;
+			} else if (key == 257 || key == 335) {
+				commitRename();
+			} else if (key == 259 && !renameText.isEmpty()) {
+				renameText = renameText.substring(0, renameText.length() - 1);
+				renameError = false;
+			}
+			return true;
+		}
 		if (key == 256) {
 			if (searchFocused) {
 				searchFocused = false;
@@ -702,8 +782,15 @@ public final class MenuView {
 		return false;
 	}
 
-	/** Typing on the mod list goes into the search box. */
+	/** Typing goes into the profile being renamed, or else into the search box on the mod list. */
 	public boolean typed(String s) {
+		if (renaming != null) {
+			if (renameText.length() < 20 && !s.isEmpty() && s.codePointAt(0) >= 32) {
+				renameText += s;
+				renameError = false;
+			}
+			return true;
+		}
 		if (tab != Tab.MODS || open != null) {
 			return false;
 		}
@@ -729,7 +816,7 @@ public final class MenuView {
 				if (m.name().toLowerCase(Locale.ROOT).contains(q) || m.description().toLowerCase(Locale.ROOT).contains(q)) {
 					out.add(m);
 				}
-			} else if (category == 0 || CATEGORIES[category].equals(m.category())) {
+			} else if (chip == 0 || (chip == NEW_CHIP ? m.isNew() : CHIP_CATEGORY[chip].equals(m.category()))) {
 				out.add(m);
 			}
 		}

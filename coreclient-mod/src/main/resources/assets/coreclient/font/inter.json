@@ -1,6 +1,6 @@
 {
   "providers": [
-    {"type": "ttf", "file": "coreclient:inter-medium.ttf", "size": 8.0, "oversample": 4.0, "shift": [0.0, 0.5]},
+    {"type": "ttf", "file": "coreclient:inter-regular.ttf", "size": 8.0, "oversample": 4.0, "shift": [0.0, 0.5]},
     {"type": "reference", "id": "minecraft:default"}
   ]
 }
