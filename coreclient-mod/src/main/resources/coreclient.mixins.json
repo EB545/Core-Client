@@ -8,7 +8,11 @@
     "EntityTurnMixin",
     "KeyboardInputMixin",
     "LightmapMixin",
-    "OverlayTextureMixin"
+    "MinecraftGlowMixin",
+    "NoSlowMixin",
+    "OverlayTextureMixin",
+    "RenderPipelinesAccessor",
+    "RenderTypeInvoker"
   ],
   "injectors": {
     "defaultRequire": 1

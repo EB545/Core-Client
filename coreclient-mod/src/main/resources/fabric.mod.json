@@ -4,12 +4,21 @@
   "version": "${version}",
   "name": "CoreClient",
   "description": "PvP HUD: FPS, CPS, keystrokes, coordinates, armor, potions, ping, clock, toggle sprint and zoom, with a drag-and-drop editor (Right Shift).",
-  "authors": ["you"],
+  "authors": [
+    "you"
+  ],
   "license": "MIT",
-  "environment": "client",
-  "mixins": ["coreclient.mixins.json"],
+  "environment": "*",
+  "mixins": [
+    "coreclient.mixins.json"
+  ],
   "entrypoints": {
-    "client": ["dev.gargclient.GargClient"]
+    "main": [
+      "dev.gargclient.server.CoreServer"
+    ],
+    "client": [
+      "dev.gargclient.GargClient"
+    ]
   },
   "depends": {
     "fabricloader": ">=0.19.0",

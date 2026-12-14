@@ -28,7 +28,7 @@ import dev.gargclient.screen.CrosshairShape;
 
 /**
  * Freelook, freecam, singleplayer fly, fullbright, block outline, hit colour and the custom crosshair.
- * Fly and freecam only run with a singleplayer world open; everything else is visual and works anywhere.
+ * Fly only runs in singleplayer, freecam in singleplayer and where the anarchy lock is open; everything else is visual and works anywhere.
  */
 public final class Features {
 	private Features() {
@@ -107,17 +107,17 @@ public final class Features {
 		if (freecamPressed) {
 			if (freecam) {
 				freecam = false;
-			} else if (player != null && mc.hasSingleplayerServer()) {
+			} else if (player != null && freecamAllowed(mc)) {
 				freecam = true;
 				camPos = mc.gameRenderer.getMainCamera().position();
 				camPrev = camPos;
 				camYaw = player.getYRot();
 				camPitch = player.getXRot();
 			} else if (player != null) {
-				actionBar(mc, "Freecam only works in singleplayer");
+				actionBar(mc, "Freecam only works in singleplayer and on anarchy servers");
 			}
 		}
-		if (freecam && (player == null || !mc.hasSingleplayerServer())) {
+		if (freecam && (player == null || !freecamAllowed(mc))) {
 			freecam = false;
 		}
 		if (freecam) {
@@ -125,6 +125,10 @@ public final class Features {
 		}
 
 		syncFly(mc, cfg);
+	}
+
+	private static boolean freecamAllowed(Minecraft mc) {
+		return mc.hasSingleplayerServer() || dev.gargclient.anarchy.AnarchyLock.unlocked();
 	}
 
 	private static void actionBar(Minecraft mc, String text) {

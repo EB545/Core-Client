@@ -95,6 +95,9 @@ public final class MenuView {
 		boolean renameProfile(String from, String to);
 
 		void deleteProfile(String name);
+
+		/** Null when the anarchy modules are locked here, otherwise why they're unlocked. */
+		String anarchyStatus();
 	}
 
 	// ---- icon codepoints (Lucide) ----
@@ -140,7 +143,7 @@ public final class MenuView {
 	private static final int LEFT_W = 112;
 	private static final int TILE_H = 24;
 
-	private enum Tab { MODS, SETTINGS, CROSSHAIR }
+	private enum Tab { MODS, SETTINGS, CROSSHAIR, ANARCHY }
 
 	private record Hit(int x, int y, int w, int h, Runnable action) {
 		boolean contains(double mx, double my) {
@@ -216,6 +219,11 @@ public final class MenuView {
 			crosshairPage(c, mx, my);
 			return;
 		}
+		if (tab == Tab.ANARCHY) {
+			setContent(x, bodyY, w, bodyH);
+			anarchyPage(c, mx, my);
+			return;
+		}
 		Mod opened = open == null ? null : find(open);
 		if (opened != null) {
 			setContent(x, bodyY + 26, w, bodyH - 26);
@@ -260,8 +268,13 @@ public final class MenuView {
 			searchFocused = false;
 			scroll = 0;
 		}) + 6;
-		tabButton(c, tx, py + 7, "CROSSHAIR", tab == Tab.CROSSHAIR, mx, my, () -> {
+		tx = tabButton(c, tx, py + 7, "CROSSHAIR", tab == Tab.CROSSHAIR, mx, my, () -> {
 			tab = Tab.CROSSHAIR;
+			searchFocused = false;
+			scroll = 0;
+		}) + 6;
+		tabButton(c, tx, py + 7, "ANARCHY", tab == Tab.ANARCHY, mx, my, () -> {
+			tab = Tab.ANARCHY;
 			searchFocused = false;
 			scroll = 0;
 		});
@@ -634,6 +647,62 @@ public final class MenuView {
 		clipHits = false;
 		c.noScissor();
 		scrollbar(c, settingsHeight);
+	}
+
+	// ---- anarchy ----
+
+	private int anarchyHeight = 400;
+
+	private void anarchyPage(Canvas c, int mx, int my) {
+		int x = contentX;
+		int w = contentW - 7;
+		String status = model.anarchyStatus();
+		boolean unlocked = status != null;
+		clampScroll(anarchyHeight);
+
+		c.scissor(contentX, contentY, contentX + contentW, contentY + contentH);
+		clipHits = true;
+		int top = contentY - (int) scroll;
+		int y = top;
+
+		// Status: green when the modules can run here, red when they can't.
+		int edge = unlocked ? ON : OFF;
+		round(c, x, y + 1, w, 27, R_SMALL, ALL, unlocked ? 0x902B5D40 : 0x90602A30);
+		outline(c, x, y + 1, w, 27, R_SMALL, edge);
+		round(c, x + 9, y + 11, 7, 7, R_SMALL, ALL, edge);
+		c.text(unlocked ? "Unlocked: " + status : "Locked on this server", x + 22, y + 5, TEXT, Style.BOLD);
+		c.text(unlocked ? "These run here. Everything starts off: switch on what you want."
+				: "Works in singleplayer, on anarchy servers and on servers that allow it",
+				x + 22, y + 16, unlocked ? 0xFFB9E8C9 : 0xFFF0B9BD, Style.REGULAR);
+		y += 30 + 8;
+
+		int rowsTop = y;
+		spaced(c, "SURVIVAL", x + 2, y + 2, FAINT, 2);
+		y += 12;
+		y = switchRow(c, x, y, w, "Auto totem", "Keeps a totem in your offhand", "autoTotem");
+		y = switchRow(c, x, y, w, "Auto armor", "Puts on the best armor you carry. Never swaps out an elytra", "autoArmor");
+		y = switchRow(c, x, y, w, "Auto eat", "Eats from your hotbar when hunger drops. Skips golden apples", "autoEat");
+		y = switchRow(c, x, y, w, "No fall", "No fall damage", "noFall");
+		y = switchRow(c, x, y, w, "No slow", "Full speed while eating, blocking or using a bow", "noSlow");
+		y += 8;
+
+		spaced(c, "VISION", x + 2, y + 2, FAINT, 2);
+		y += 12;
+		y = switchRow(c, x, y, w, "Player ESP", "Other players glow through walls", "espPlayers");
+		y = switchRow(c, x, y, w, "Storage ESP", "Chests, barrels, shulkers and ender chests through walls", "espStorage");
+		y = switchRow(c, x, y, w, "Ore ESP", "Diamonds, debris, emeralds, gold. Anti-xray servers hide buried ores", "espOres");
+		settingRow(c, x, y, w, "Freecam", "Press F4 to fly the camera away. Works here and in singleplayer", OUTLINE);
+		y += 30;
+
+		if (!unlocked) {
+			// Still settable, but greyed out so it's clear none of it runs here.
+			c.fill(x, rowsTop, x + w, y, 0x70181C24);
+		}
+
+		anarchyHeight = y - top + 2;
+		clipHits = false;
+		c.noScissor();
+		scrollbar(c, anarchyHeight);
 	}
 
 	// ---- crosshair editor ----

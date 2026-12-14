@@ -74,6 +74,16 @@ public final class GargConfig {
 	/** Flying speed multiplier, 1 to 5. */
 	public int flySpeed = 2;
 
+	// Anarchy (only run on servers AnarchyLock allows; all off by default)
+	public boolean autoTotem = false;
+	public boolean autoArmor = false;
+	public boolean autoEat = false;
+	public boolean noFall = false;
+	public boolean noSlow = false;
+	public boolean espPlayers = false;
+	public boolean espStorage = false;
+	public boolean espOres = false;
+
 	public Map<String, ModuleState> modules = new LinkedHashMap<>();
 
 	/** A saved HUD setup: which mods are on, where they sit, and the HUD style. */

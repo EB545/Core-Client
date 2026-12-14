@@ -240,6 +240,11 @@ public final class ModMenuScreen extends Screen {
 		}
 
 		@Override
+		public String anarchyStatus() {
+			return dev.gargclient.anarchy.AnarchyLock.reason();
+		}
+
+		@Override
 		public boolean flag(String key) {
 			GargConfig cfg = GargConfig.get();
 			return switch (key) {
@@ -256,6 +261,14 @@ public final class ModMenuScreen extends Screen {
 				case "crosshairDot" -> cfg.crosshairDot;
 				case "fly" -> cfg.fly;
 				case "inSingleplayer" -> Minecraft.getInstance().hasSingleplayerServer();
+				case "autoTotem" -> cfg.autoTotem;
+				case "autoArmor" -> cfg.autoArmor;
+				case "autoEat" -> cfg.autoEat;
+				case "noFall" -> cfg.noFall;
+				case "noSlow" -> cfg.noSlow;
+				case "espPlayers" -> cfg.espPlayers;
+				case "espStorage" -> cfg.espStorage;
+				case "espOres" -> cfg.espOres;
 				default -> false;
 			};
 		}
@@ -289,6 +302,14 @@ public final class ModMenuScreen extends Screen {
 				case "crosshairOutline" -> cfg.crosshairOutline = !cfg.crosshairOutline;
 				case "crosshairDot" -> cfg.crosshairDot = !cfg.crosshairDot;
 				case "fly" -> cfg.fly = !cfg.fly;
+				case "autoTotem" -> cfg.autoTotem = !cfg.autoTotem;
+				case "autoArmor" -> cfg.autoArmor = !cfg.autoArmor;
+				case "autoEat" -> cfg.autoEat = !cfg.autoEat;
+				case "noFall" -> cfg.noFall = !cfg.noFall;
+				case "noSlow" -> cfg.noSlow = !cfg.noSlow;
+				case "espPlayers" -> cfg.espPlayers = !cfg.espPlayers;
+				case "espStorage" -> cfg.espStorage = !cfg.espStorage;
+				case "espOres" -> cfg.espOres = !cfg.espOres;
 				default -> {
 				}
 			}

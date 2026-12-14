@@ -21,6 +21,9 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 
+import dev.gargclient.anarchy.Anarchy;
+import dev.gargclient.anarchy.Esp;
+import dev.gargclient.anarchy.ServerGrant;
 import dev.gargclient.module.HudModule;
 import dev.gargclient.module.Modules;
 import dev.gargclient.screen.HudEditorScreen;
@@ -51,6 +54,7 @@ public final class GargClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		GargConfig.get();
 		Modules.init();
+		ServerGrant.init();
 		Modules.log();
 
 		editorKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
@@ -74,6 +78,7 @@ public final class GargClient implements ClientModInitializer {
 		// Custom crosshair (falls back to vanilla's when it's off) and block outline.
 		HudElementRegistry.replaceElement(VanillaHudElements.CROSSHAIR, Features::crosshairElement);
 		LevelRenderEvents.BEFORE_BLOCK_OUTLINE.register(Features::blockOutline);
+		LevelRenderEvents.END_MAIN.register(Esp::render);
 
 		HudElementRegistry.attachElementBefore(
 				VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "hud"), GargClient::extractHud);
@@ -111,6 +116,8 @@ public final class GargClient implements ClientModInitializer {
 			fullbrightPressed = !fullbrightPressed;
 		}
 		Features.tick(mc, freelookKey.isDown(), freecamPressed, flyPressed, fullbrightPressed);
+		Anarchy.tick(mc);
+		Esp.tick(mc);
 
 		while (editorKey.consumeClick()) {
 			if (mc.screen == null) {
