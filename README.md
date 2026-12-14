@@ -94,3 +94,13 @@ Everyone who has the launcher then gets the update automatically:
 - **Mod:** on every PLAY, the newest `coreclient-*.jar` from the release is used. A jar path you added by hand is ignored while a release jar is available.
 
 Self-update only works for the Windows exe. On macOS and Linux, rebuild from source.
+
+## License
+
+CoreClient is released under the [MIT License](LICENSE): anyone can use, copy, change and share it, as long as the license notice stays with it.
+
+It also includes:
+- **Inter** font (SIL Open Font License 1.1), in `coreclient-mod/src/main/resources/assets/coreclient/font/` and the launcher's `assets/fonts/`
+- **Lucide** icons (ISC License), in `coreclient-mod/src/main/resources/assets/coreclient/font/`
+
+Their license files sit next to them. Minecraft itself is not included: the launcher downloads it from Mojang, and each player needs their own copy of the game.
